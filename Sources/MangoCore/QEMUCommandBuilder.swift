@@ -1,10 +1,14 @@
 import Foundation
 
 /// 纯函数：把 DeviceConfig 与镜像路径拼装成 QEMU 启动参数。
-/// 无任何副作用，可单测；M2 由 VM 进程管理器调用。
+/// 无任何副作用，可单测；由 VMProcessManager 调用。
+///
+/// 引导策略：
+/// - 传 installISO（未安装阶段）：从 ISO 引导（Android-x86 支持 Live 模式，免装先跑）
+/// - 传 diskImage：从 qcow2 系统盘引导
 public enum QEMUCommandBuilder {
     public static func buildArguments(config: DeviceConfig,
-                                      diskImage: URL,
+                                      diskImage: URL?,
                                       installISO: URL? = nil) -> [String] {
         var args: [String] = []
 
@@ -16,14 +20,17 @@ public enum QEMUCommandBuilder {
         args += ["-smp", String(max(1, config.cpuCores))]
         args += ["-m", "\(max(1, config.memoryGB))G"]
 
-        // 磁盘（virtio-blk 减少 I/O 抖动）
-        args += ["-drive", "if=none,id=hd0,format=qcow2,file=\(diskImage.path)"]
-        args += ["-device", "virtio-blk-pci,drive=hd0"]
+        // 系统盘（virtio-blk 减少 I/O 抖动）
+        if let disk = diskImage {
+            args += ["-drive", "if=none,id=hd0,format=qcow2,file=\(disk.path)"]
+            args += ["-device", "virtio-blk-pci,drive=hd0"]
+        }
 
-        // 首次安装时挂载 Android-x86 ISO（可选）
+        // Android-x86 安装/Live ISO（可选；存在时优先从光驱引导）
         if let iso = installISO {
             args += ["-drive", "if=none,id=cd0,format=raw,media=cdrom,file=\(iso.path)"]
             args += ["-device", "scsi-cd,drive=cd0"]
+            args += ["-boot", "order=d"]
         }
 
         // 图形：virgl 硬件加速优先，软渲染兜底

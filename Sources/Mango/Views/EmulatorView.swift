@@ -1,48 +1,168 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
-/// 模拟器画布 + 底部轻控制条（M2 接通 QEMU 后替换画布占位）
+/// 模拟器页：状态栏 + 画布 + 日志 + 控制条。
+/// M2 阶段 QEMU 用 cocoa display 独立开窗；M3+ 把画面内嵌进画布。
 struct EmulatorView: View {
+    @StateObject private var vm = VMProcessManager()
+    @StateObject private var images = ImageManager()
+
     @AppStorage("device.cpuCores") private var cpuCores = 4
     @AppStorage("device.memoryGB") private var memoryGB = 4
     @AppStorage("device.graphicsBackend") private var graphicsBackend = DeviceConfig.GraphicsBackend.virgl
 
+    @State private var selectedImageID: URL?
     @State private var isLandscape = true
     @State private var isMappingEditing = false
+    @State private var showLogs = false
+    @State private var lastError: String?
+    @State private var showingError = false
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(spacing: 0) {
+            if !vm.qemuAvailable {
+                qemuMissingBanner
+                Divider()
+            }
+            statusBar
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            Divider()
             canvas
+            if showLogs {
+                Divider()
+                logPane
+                    .frame(height: 150)
+            }
             Divider()
             controlBar
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
         }
+        .onAppear {
+            vm.refreshQemu()
+            images.reload()
+            if selectedImageID == nil {
+                selectedImageID = images.images.first?.url
+            }
+        }
+        .alert("虚拟机操作失败",
+               isPresented: $showingError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(lastError ?? "")
+        }
     }
+
+    // MARK: - 状态栏
+
+    private var statusBar: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+            Text(statusText)
+                .font(.callout)
+                .monospacedDigit()
+            if case .failed(let message) = vm.status {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer()
+
+            Picker("引导介质", selection: $selectedImageID) {
+                ForEach(images.images) { image in
+                    Text(image.name).tag(image.url as URL?)
+                }
+            }
+            .labelsHidden()
+            .frame(maxWidth: 300)
+
+            Button {
+                pickImage()
+            } label: {
+                Image(systemName: "plus.circle")
+            }
+            .buttonStyle(.bordered)
+            .help("导入 .iso / .img 镜像")
+
+            Button(vm.status == .running ? "停止" : "启动") {
+                toggleVM()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(vm.status == .running ? .red : .green)
+            .disabled(!canStart && vm.status != .running)
+
+            Button(showLogs ? "隐藏日志" : "日志") {
+                showLogs.toggle()
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    // MARK: - 画布
 
     private var canvas: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.black.opacity(0.85))
             VStack(spacing: 10) {
-                Image(systemName: "power")
+                Image(systemName: vm.status == .running ? "display" : "power")
                     .font(.system(size: 36))
                     .foregroundStyle(.secondary)
-                Text("虚拟机尚未启动")
+                Text(canvasTitle)
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                Text("M2 接通 QEMU + Android-x86 后，此处为模拟器画面")
+                Text(canvasSubtitle)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
             }
+            .padding(24)
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var canvasTitle: String {
+        switch vm.status {
+        case .running: return "Android-x86 运行中"
+        case .starting: return "正在启动…"
+        case .stopping: return "正在停止…"
+        case .failed: return "启动失败"
+        case .idle: return "虚拟机未启动"
+        }
+    }
+
+    private var canvasSubtitle: String {
+        if vm.status == .running {
+            return "系统画面在 QEMU 独立窗口中打开（cocoa display）。\nM3+ 将把画面内嵌到本画布并接入键位映射。"
+        }
+        return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"
+    }
+
+    // MARK: - 日志
+
+    private var logPane: some View {
+        ScrollView {
+            Text(vm.logLines.suffix(120).joined(separator: "\n"))
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(Color.green)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+        }
+        .background(Color.black.opacity(0.8))
+    }
+
+    // MARK: - 控制条
+
     private var controlBar: some View {
         HStack(spacing: 14) {
-            // M4 接通真实旋转
             Button {
                 isLandscape.toggle()
             } label: {
@@ -50,7 +170,6 @@ struct EmulatorView: View {
                       systemImage: "arrow.triangle.2.circlepath")
             }
 
-            // M3 接通键位映射编辑器
             mappingButton
 
             Spacer()
@@ -91,5 +210,102 @@ struct EmulatorView: View {
         case .virgl: return "virgl"
         case .swiftShader: return "软件渲染"
         }
+    }
+
+    // MARK: - 缺 QEMU 提示
+
+    private var qemuMissingBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+            Text("未检测到 QEMU，请安装后重启本应用：")
+                .font(.callout)
+            Text("brew install qemu")
+                .font(.system(size: 12, design: .monospaced))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.15))
+                .cornerRadius(4)
+            Button("复制") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("brew install qemu", forType: .string)
+            }
+            .buttonStyle(.bordered)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.yellow.opacity(0.12))
+    }
+
+    // MARK: - 动作
+
+    private var selectedImage: ImageEntry? {
+        images.images.first { $0.url == selectedImageID }
+    }
+
+    private var canStart: Bool {
+        vm.qemuAvailable && selectedImage != nil
+    }
+
+    private var statusText: String {
+        switch vm.status {
+        case .idle: return "未启动"
+        case .starting: return "启动中…"
+        case .running: return "运行中"
+        case .stopping: return "正在停止…"
+        case .failed: return "失败"
+        }
+    }
+
+    private var statusColor: Color {
+        switch vm.status {
+        case .idle: return .gray
+        case .starting, .stopping: return .orange
+        case .running: return .green
+        case .failed: return .red
+        }
+    }
+
+    private func toggleVM() {
+        if vm.status == .running {
+            vm.stop()
+            return
+        }
+        do {
+            try vm.start(
+                config: DeviceConfig(cpuCores: cpuCores,
+                                     memoryGB: memoryGB,
+                                     graphicsBackend: graphicsBackend),
+                isoURL: selectedImage?.url
+            )
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    private func pickImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "选择 Android-x86 / BlissOS 镜像（.iso / .img）"
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "iso"),
+            UTType(filenameExtension: "img")
+        ].compactMap { $0 }
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let destination = try images.importImage(from: url)
+            selectedImageID = destination
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    private func showError(_ message: String) {
+        lastError = message
+        showingError = true
     }
 }

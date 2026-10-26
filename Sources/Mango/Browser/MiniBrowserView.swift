@@ -123,11 +123,7 @@ final class Coordinator: NSObject {
 
     init(model: BrowserViewModel) {
         self.model = model
-        let base = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first!
-        self.downloadsDirectory = base
-            .appendingPathComponent("Mango/Downloads", isDirectory: true)
+        self.downloadsDirectory = AppPaths.downloadsDirectory
         super.init()
         try? FileManager.default.createDirectory(
             at: downloadsDirectory,

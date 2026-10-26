@@ -1,0 +1,120 @@
+import Foundation
+
+enum VMError: LocalizedError {
+    case qemuNotFound
+    case alreadyRunning
+    case launchUnderlying(Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .qemuNotFound:
+            return "未找到 qemu-system-x86_64。请先安装：brew install qemu"
+        case .alreadyRunning:
+            return "虚拟机已在运行中"
+        case .launchUnderlying(let error):
+            return "无法启动 QEMU：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// QEMU 进程管理：启动 / 停止 / 日志采集。
+/// @MainActor：状态只在主线程变更；QEMU 输出经 readabilityHandler 汇回主线程。
+@MainActor
+final class VMProcessManager: ObservableObject {
+    @Published private(set) var status: VMStatus = .idle
+    @Published private(set) var logLines: [String] = []
+    @Published private(set) var qemuBinaryPath: String?
+
+    private var process: Process?
+    private let maxLogChunks = 400
+
+    var qemuAvailable: Bool { qemuBinaryPath != nil }
+
+    func refreshQemu() {
+        qemuBinaryPath = QemuLocator.locate()
+    }
+
+    /// 启动虚拟机。
+    /// - isoURL：Android-x86 Live/安装 ISO（M2 阶段主路径）
+    /// - diskImage：qcow2 系统盘（安装流程落地后启用）
+    func start(config: DeviceConfig,
+               isoURL: URL?,
+               diskImage: URL? = nil) throws {
+        guard let qemu = qemuBinaryPath else { throw VMError.qemuNotFound }
+        guard process == nil else { throw VMError.alreadyRunning }
+
+        let args = QEMUCommandBuilder.buildArguments(config: config,
+                                                     diskImage: diskImage,
+                                                     installISO: isoURL)
+        appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: qemu)
+        p.arguments = args
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        p.standardOutput = outPipe
+        p.standardError = errPipe
+
+        p.terminationHandler = { [weak self] proc in
+            Task { @MainActor [weak self] in
+                guard let self, self.process === proc else { return }
+                self.process = nil
+                if proc.terminationStatus == 0 {
+                    self.status = .idle
+                    self.appendLog("[QEMU 正常退出]")
+                } else {
+                    self.status = .failed("QEMU 异常退出（码 \(proc.terminationStatus)），详见日志")
+                }
+            }
+        }
+
+        do {
+            try p.run()
+        } catch {
+            status = .failed("无法启动 QEMU：\(error.localizedDescription)")
+            throw VMError.launchUnderlying(error)
+        }
+
+        pipe(outPipe.fileHandleForReading)
+        pipe(errPipe.fileHandleForReading)
+        process = p
+        status = .running
+    }
+
+    /// 优雅停止：SIGTERM，3 秒未退再 SIGKILL
+    func stop() {
+        guard let p = process else { return }
+        status = .stopping
+        appendLog("[发送 SIGTERM]")
+        p.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let p2 = self.process, p2.isRunning else { return }
+                self.appendLog("[3 秒未退出，发送 SIGKILL]")
+                Darwin.kill(p2.processIdentifier, SIGKILL)
+            }
+        }
+    }
+
+    private func pipe(_ handle: FileHandle) {
+        handle.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty {
+                h.readabilityHandler = nil
+                return
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            Task { @MainActor [weak self] in
+                self?.appendLog(text)
+            }
+        }
+    }
+
+    private func appendLog(_ text: String) {
+        logLines.append(text)
+        if logLines.count > maxLogChunks {
+            logLines.removeFirst(logLines.count - maxLogChunks)
+        }
+    }
+}
