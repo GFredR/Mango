@@ -31,6 +31,12 @@ final class VMProcessManager: ObservableObject {
     var qemuAvailable: Bool { qemuBinaryPath != nil }
 
     func refreshQemu() {
+        // 设置里手工指定的路径优先（vm.qemuPath）
+        let custom = UserDefaults.standard.string(forKey: "vm.qemuPath") ?? ""
+        if !custom.isEmpty && FileManager.default.fileExists(atPath: custom) {
+            qemuBinaryPath = custom
+            return
+        }
         qemuBinaryPath = QemuLocator.locate()
     }
 

@@ -233,6 +233,14 @@ struct EmulatorView: View {
             .buttonStyle(.bordered)
             Spacer()
         }
+        .overlay(alignment: .bottom) {
+            Text("Intel Mac 无 brew 预编译包时，推荐安装 UTM.app（自带 QEMU，重启本应用自动识别；也可在设置里手动指定路径）")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .offset(y: 14)
+        }
+        .padding(.bottom, 14)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.yellow.opacity(0.12))

@@ -3,8 +3,13 @@ import Foundation
 /// QEMU 可执行文件定位
 enum QemuLocator {
     static let binaryName = "qemu-system-x86_64"
-    /// Homebrew 在 Apple Silicon / Intel 上的默认 bin 目录
-    static let fixedDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
+    /// Homebrew 默认 bin 目录 + UTM.app 自带的 QEMU（Intel 无 bottle 时的现实来源）
+    static let fixedDirectories = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Applications/UTM.app/Contents/MacOS",
+        NSHomeDirectory() + "/Applications/UTM.app/Contents/MacOS"
+    ]
 
     /// 依次探测固定目录与 PATH；全部未命中返回 nil。
     /// 纯函数（依赖注入 fileExists / pathEnv），可单测。
