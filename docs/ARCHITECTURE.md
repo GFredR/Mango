@@ -187,7 +187,7 @@ flowchart TD
 
 ```
 Mango/
-├── Mango.xcodeproj
+├── Mango.xcodeproj          # Xcode 直接双击打开（文件系统同步组，加文件无需改工程）
 ├── Sources/
 │   ├── App/                 # SwiftUI 应用壳、窗口、设置、主布局
 │   ├── Core/

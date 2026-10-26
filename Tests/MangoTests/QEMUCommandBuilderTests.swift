@@ -1,5 +1,5 @@
 import XCTest
-@testable import MangoCore
+@testable import Mango
 
 final class QEMUCommandBuilderTests: XCTestCase {
     private let disk = URL(fileURLWithPath: "/tmp/android_x86.qcow2")

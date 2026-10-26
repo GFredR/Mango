@@ -1,5 +1,4 @@
 import SwiftUI
-import MangoCore
 
 struct SettingsView: View {
     @AppStorage("device.cpuCores") private var cpuCores = 4

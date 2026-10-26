@@ -1,5 +1,4 @@
 import SwiftUI
-import MangoCore
 
 /// 模拟器画布 + 底部轻控制条（M2 接通 QEMU 后替换画布占位）
 struct EmulatorView: View {

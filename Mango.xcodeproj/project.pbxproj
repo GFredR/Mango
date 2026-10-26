@@ -1,0 +1,354 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		24A0B3C1D2E3F4050607081A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 24A0B3C1D2E3F40506070801 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 24A0B3C1D2E3F40506070807;
+			remoteInfo = Mango;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		24A0B3C1D2E3F40506070806 /* Mango.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Mango.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		24A0B3C1D2E3F4050607081B /* MangoTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = MangoTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		24A0B3C1D2E3F40506070803 /* Sources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		24A0B3C1D2E3F40506070804 /* Tests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		24A0B3C1D2E3F4050607080A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		24A0B3C1D2E3F4050607080D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		24A0B3C1D2E3F40506070802 /* main group */ = {
+			isa = PBXGroup;
+			children = (
+				24A0B3C1D2E3F40506070803 /* Sources */,
+				24A0B3C1D2E3F40506070804 /* Tests */,
+				24A0B3C1D2E3F40506070805 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		24A0B3C1D2E3F40506070805 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				24A0B3C1D2E3F40506070806 /* Mango.app */,
+				24A0B3C1D2E3F4050607081B /* MangoTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		24A0B3C1D2E3F40506070807 /* Mango */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 24A0B3C1D2E3F40506070817 /* Build configuration list for PBXNativeTarget "Mango" */;
+			buildPhases = (
+				24A0B3C1D2E3F40506070809 /* Sources */,
+				24A0B3C1D2E3F4050607080A /* Frameworks */,
+				24A0B3C1D2E3F4050607080B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				24A0B3C1D2E3F40506070803 /* Sources */,
+			);
+			name = Mango;
+			packageProductDependencies = (
+			);
+			productName = Mango;
+			productReference = 24A0B3C1D2E3F40506070806 /* Mango.app */;
+			productType = "com.apple.product-type.application";
+		};
+		24A0B3C1D2E3F40506070808 /* MangoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 24A0B3C1D2E3F40506070818 /* Build configuration list for PBXNativeTarget "MangoTests" */;
+			buildPhases = (
+				24A0B3C1D2E3F4050607080C /* Sources */,
+				24A0B3C1D2E3F4050607080D /* Frameworks */,
+				24A0B3C1D2E3F4050607080E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				24A0B3C1D2E3F40506070819 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				24A0B3C1D2E3F40506070804 /* Tests */,
+			);
+			name = MangoTests;
+			packageProductDependencies = (
+			);
+			productName = MangoTests;
+			productReference = 24A0B3C1D2E3F4050607081B /* MangoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		24A0B3C1D2E3F40506070801 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					24A0B3C1D2E3F40506070807 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					24A0B3C1D2E3F40506070808 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 24A0B3C1D2E3F40506070807;
+					};
+				};
+			};
+			buildConfigurationList = 24A0B3C1D2E3F40506070816 /* Build configuration list for PBXProject "Mango" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 24A0B3C1D2E3F40506070802;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 24A0B3C1D2E3F40506070805 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				24A0B3C1D2E3F40506070807 /* Mango */,
+				24A0B3C1D2E3F40506070808 /* MangoTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		24A0B3C1D2E3F4050607080B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		24A0B3C1D2E3F4050607080E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		24A0B3C1D2E3F40506070809 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		24A0B3C1D2E3F4050607080C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		24A0B3C1D2E3F40506070819 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 24A0B3C1D2E3F40506070807 /* Mango */;
+			targetProxy = 24A0B3C1D2E3F4050607081A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		24A0B3C1D2E3F40506070810 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		24A0B3C1D2E3F40506070811 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_TESTABILITY = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		24A0B3C1D2E3F40506070812 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gfredr.mango;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		24A0B3C1D2E3F40506070813 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gfredr.mango;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		24A0B3C1D2E3F40506070814 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gfredr.mango.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mango.app/Contents/MacOS/Mango";
+			};
+			name = Debug;
+		};
+		24A0B3C1D2E3F40506070815 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gfredr.mango.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mango.app/Contents/MacOS/Mango";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		24A0B3C1D2E3F40506070816 /* Build configuration list for PBXProject "Mango" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				24A0B3C1D2E3F40506070810 /* Debug */,
+				24A0B3C1D2E3F40506070811 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		24A0B3C1D2E3F40506070817 /* Build configuration list for PBXNativeTarget "Mango" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				24A0B3C1D2E3F40506070812 /* Debug */,
+				24A0B3C1D2E3F40506070813 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		24A0B3C1D2E3F40506070818 /* Build configuration list for PBXNativeTarget "MangoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				24A0B3C1D2E3F40506070814 /* Debug */,
+				24A0B3C1D2E3F40506070815 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 24A0B3C1D2E3F40506070801 /* Project object */;
+}

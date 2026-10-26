@@ -8,13 +8,13 @@ macOS 原生「Android 模拟器 + 复古游戏机」双引擎桌面应用（开
 
 ## 开发
 
-```bash
-swift build          # 编译
-swift test           # 单元测试
-swift run Mango      # 运行（需 GUI 环境）
-```
+**推荐：用 Xcode 直接双击打开 `Mango.xcodeproj`**，选 Mango target 直接 Run（⌘R）。
 
-用 Xcode 直接打开 `Package.swift` 亦可。
+命令行验证：
+
+```bash
+bash Scripts/verify.sh   # swift build + swift test（含 --disable-sandbox，日志落 /tmp/mango-test.log）
+```
 
 ## 当前进度
 
