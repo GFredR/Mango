@@ -1,0 +1,238 @@
+# Mango 模拟器 · 架构与选型文档（PRD 级）
+
+> 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
+> 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
+>
+> 文档状态：v0.1 架构草案（已确认技术路线：QEMU + Android-x86）。
+> 范围边界：本环境无法启动真实虚拟机、无法实测游戏帧率，性能硬核部分必须由用户在自有 Mac 上迭代验证。
+
+---
+
+## 一、项目定位与目标
+
+### 1.1 一句话定义
+macOS 原生的「Android 模拟器 + 复古游戏机」双引擎桌面应用。初期只做 Android 模拟器，长远把 GBA 作为第二个独立模块并进来。
+
+### 1.2 用户明确诉求（原话拆解）
+| 诉求 | 含义 | 落到本项目的实现 |
+|---|---|---|
+| 给 apk 就能安装，游戏也可以 | 任意 APK 拖入即装，含游戏 | adb 集成 + 拖拽安装 + 文件选择安装 |
+| 可用横屏竖屏切换 | 一键旋转 Guest 显示 | Guest 旋转意图 + 窗口宽高比适配 |
+| 不能引起官方注意 | 法律风险低、不被下架/追责 | 全开源组件 + 合法应用源 + 不做破解/作弊 |
+| 新版本提示 + 下载安装 | 自动更新 | Sparkle + GitHub Releases appcast |
+| 下载 App 安装 | 应用商店/下载 | F-Droid 开源仓库（合法）+ 用户自定义 APK URL |
+| 微型内置浏览器 | 输入网址访问页面、点击即可下载 APK | WKWebView 迷你浏览器 + 下载接管（详见 §4.7） |
+| 手游性能跟得上 | 高帧率、低延迟 | HVF 加速 + virgl 图形 + 输入桥接 |
+| 摇杆/键位自定义映射 | 手柄/键盘映射到触摸 | InputBridge 映射引擎 + 可视化编辑器 |
+| 初期只做 Android，长远玩 GBA | 分阶段 | Android 模块先做，GBA(mGBA) 后期并入 |
+| 性能非常重要 | 贯穿全局 | 见第六章性能方案 |
+| 界面美观不要复杂 | UX 约束 | 三区布局，原生 SwiftUI，克制的视觉 |
+
+### 1.3 非目标（明确不做，避免范围蔓延）
+- 不做 iOS/Windows/Linux 版本（仅 macOS）。
+- 不做破解、盗版、付费应用白嫖、绕过联网游戏反作弊的作弊功能。
+- 不捆绑 Google 闭源系统镜像（规避「官方注意」）。
+- 不内置任何 ROM/APK 资源文件（只提供合法获取渠道）。
+
+---
+
+## 二、技术选型与理由
+
+### 2.1 总览（架构图）
+
+```mermaid
+flowchart TD
+    A[macOS App SwiftUI 原生界面] --> B[VM Engine QEMU+HVF]
+    A --> C[Input Mapping 键位映射]
+    A --> D[APK Installer adb]
+    A --> E[App Catalog F-Droid]
+    A --> F[Updater Sparkle]
+    A --> G[GBA Module mGBA]
+    B --> H[Android-x86 Guest 系统]
+    C --> I[InputBridge 安卓端 APK]
+    H --> I
+    G --> J[Metal 渲染视图]
+```
+
+### 2.2 Android 引擎：QEMU + Android-x86（已确认）
+- **QEMU**：成熟的开源虚拟机，macOS 上可走 Apple **Hypervisor.framework**（`-accel hvf`）做接近原生的 CPU 虚拟化，无需 root/禁用 SIP。
+- **Android-x86**：AOSP 的开源 x86 移植（非 Google 闭源），可直接以 ISO/硬盘镜像方式在 QEMU 里启动。镜像候选：**Android-x86 9.0 / 11.0**，或 **Bliss OS**（维护更活跃、对桌面/游戏更友好）。
+- **为什么不是 Google 官方模拟器**：官方模拟器绑定 Google 闭源系统镜像与 SDK 授权，更易「引起官方注意」，且许可不够干净。QEMU+Android-x86 全程零 Google 依赖，天然满足诉求。
+- **为什么不是 Waydroid / 容器方案**：Waydroid 仅 Linux 内核可用，macOS 跑不了，排除。
+
+### 2.3 图形与性能
+- **virtio-gpu + virgl**：QEMU 的 `virtio-gpu-gl` 设备配合 **virglrenderer**，把 Guest 的 OpenGL 调用转译到宿主机渲染，是手游帧率的关键。
+- **macOS 上的现实约束（重要风险）**：macOS 已弃用 OpenGL、主推 Metal。QEMU 的 virgl 在 macOS 宿主上需要 host 提供 EGL/OpenGL 后端，目前社区路径是 **virglrenderer + ANGLE(MoltenVK) 或系统 EGL**。这是本项目**最高风险、最需本机实测**的环节。备选降级：Android-x86 自带 SwiftShader 软渲染（能用但帧率低，仅兜底）。
+- 其他 virtio 加速设备：`virtio-blk`（磁盘 I/O）、`virtio-net`（网络）、`virtio-balloon`（内存）。
+
+### 2.4 输入与键位映射
+- **主机侧**：Swift 捕获键盘 / 鼠标 / 游戏手柄（Game Controller framework）事件。
+- **Guest 侧**：在 Android-x86 内运行一个**开源微型 APK（InputBridge）**，通过 adb 转发的本地 socket 接收映射指令，调用 `InputManager`/`sendevent` 把坐标/按键注入为触摸与实体键。
+- **为什么不用 `adb shell input` 直接注入**：`input tap/swipe/keyevent` 走 adb 通道，延迟高、吞吐低，游戏手感差。走 Guest 内 socket 直注是主流模拟器的做法，延迟可控。
+- **游戏手柄**：优先用 QEMU `-device usb-host` 把手柄直通给 Guest（最低延迟、即插即用）；手柄按键→屏幕摇杆的映射仍由 InputBridge 完成。
+
+### 2.5 横竖屏切换
+- Guest 内执行旋转意图：`settings put system accelerometer_rotation 0` + `settings put system user_rotation <0|1|2|3>`（或 `wm` 调整），通知 SurfaceFlinger 旋转。
+- 宿主窗口按目标宽高比（竖屏 9:16 / 横屏 16:9）自动调整 Canvas 尺寸，保持无黑边或可控信箱化。
+
+### 2.6 应用下载（合法源）
+- **主源：F-Droid**（https://f-droid.org）。它是完全开源的应用仓库，提供官方 API（`https://f-droid.org/api/v1/packages.json` 等），合法、无版权风险，天然满足「可下载 App 安装」且不会「引起官方注意」。
+- **次源：用户自定义 APK URL**。提供输入框/拖拽，由用户自己对来源合法性负责。
+- **不接 APKMirror 自动抓取**：其无官方 API、抓取易触 ToS，且存在闭源/版权灰度。文档阶段仅作为「用户手动粘贴 URL」的可选入口，不做自动索引。
+
+### 2.7 自动更新
+- **Sparkle**（https://sparkle-project.org）：macOS 应用更新的事实标准，BSD 协议、开源、零服务器依赖。
+- **分发后端：GitHub Releases + appcast.xml**。沿用用户已有的 GitHub 账号（GFredR），发布即在 Releases 上传工件并生成 appcast，Sparkle 自动检查新版本、弹窗提示、下载安装。低调度、零自建服务。
+- 版本号遵循 SemVer；appcast 含 `sparkle:edSignature`（EdDSA 签名）确保更新包不被篡改。
+
+### 2.8 GBA 模块（长远目标）
+- **mGBA 核心**（https://mgba.io，MPL-2.0 开源）：性能极强、跨平台，提供 `libmgba` 库与 libretro 核心两种形态。
+- macOS 上以 **动态框架嵌入**，渲染走 **Metal**，音频走 CoreAudio。存档（sav/save state）、金手指、帧率缩放独立实现。
+- 作为与 Android 并行的独立 tab/窗口，共享应用壳与设置体系，不共用 VM。
+
+### 2.9 开发栈
+- 语言：**Swift 6 + SwiftUI**，macOS 14+（与用户现有 Unroll 技术栈一致，可复用经验）。
+- 依赖管理：**SPM**（零三方闭源；Sparkle 走 SPM 官方包）。
+- 架构：Android/GBA/输入/更新各为独立模块（Swift Package 或本地 target），App 壳负责编排与 UI。
+- 签名/发布：Developer ID 签名 + 公证（notarytool），走用户已有证书体系。
+
+---
+
+## 三、法律与安全边界（必须满足，否则项目不成立）
+
+1. **组件全开源**：QEMU(GPLv2)、Android-x86(Apache2/GPL)、mGBA(MPL-2.0)、Sparkle(BSD)、F-Droid 内容(仅 FOSS)。无闭源内核、无 Google 镜像。
+2. **不托管任何受版权资源**：不内置 APK/ROM/付费应用。只提供「获取渠道」（F-Droid 官方源、用户自填 URL）。
+3. **不做作弊**：键位映射仅做「输入设备 → 触摸/按键」的合规映射，不提供内存修改、不绕过联网游戏反作弊。
+4. **更新包签名**：Sparkle EdDSA 签名，防止供应链篡改。
+5. **隐私**：不收集用户数据、不上报使用行为；F-Droid 查询走用户本机网络直连。
+
+---
+
+## 四、模块详细设计
+
+### 4.1 VM Engine（Core/VM）
+| 职责 | 实现要点 |
+|---|---|
+| 镜像管理 | 首次启动引导下载 Android-x86 镜像（torrent/官方直链），落盘到 `~/Library/Application Support/Mango/images/` |
+| 启动 QEMU | 拼装 argv：`-accel hvf -m <mem> -smp <cores> -device virtio-gpu-gl -device virtio-blk -device virtio-net -display cocoa -drive ...` |
+| 生命周期 | start / pause / resume / shutdown / snapshot；窗口关闭不等于杀进程，需显式停止 |
+| adb 通道 | 自动转发 `tcp:5555` 或 QEMU 内置 adb，供安装/输入桥接使用 |
+| 日志 | 重定向 QEMU stdio 到应用日志面板，便于本机排障 |
+
+### 4.2 Input Mapping（Core/Input）
+- **数据模型（纯值类型，可序列化）**：
+  - `MappingProfile`：id、name、packageBound（可选绑定某 App）、`[Binding]`
+  - `Binding`：源（键盘键码 / 鼠标区域 / 手柄按键 / 摇杆轴）× 目标（触摸点坐标 / 滑动手势 / Android 键码）
+  - `JoystickBinding`：拖拽定义摇杆中心与半径 → 映射到屏幕圆形区域，输出连续方向
+- **编辑器 UI**：在模拟器画面上叠加半透明层，点击/拖拽即可绑定「按键→屏幕位置」，所见即所得。
+- **运行时**：主机侧事件 → 查当前 profile → 经 adb 转发 socket → Guest InputBridge 注入。
+- **默认预设**：针对常见手游类型（MOBA/射击/FPS）提供 2–3 套开箱预设，用户可改。
+
+### 4.3 APK Installer（Core/APK）
+- 拖拽 .apk 到窗口 → 调用 `adb install -r <path>`；支持批量与安装进度反馈。
+- 文件选择安装；安装失败给出 Guest 侧 `pm install` 错误原因。
+
+### 4.4 App Catalog（Core/Catalog）
+- F-Droid API 拉取包列表（带图标/简介/版本/下载直链）。
+- 搜索、分类、一键下载 + 自动安装（复用 APK Installer）。
+- 用户自定义 APK URL 入口。
+
+### 4.5 Updater（Core/Updater）
+- 集成 Sparkle；appcast.xml 由 GitHub Releases 发布流程生成。
+- 设置内可开关「自动检查更新」「预发布频道」。
+
+### 4.6 GBA Module（Core/GBA）—— 后期
+- 嵌入 libmgba 框架；Metal 渲染；ROM 列表（用户自选目录，不内置）。
+- 存档管理、快捷键、宽高比缩放。
+
+### 4.7 Mini Browser（微型内置浏览器）
+
+- 基于 `WKWebView` 的轻量浏览器模块（Core/Catalog/MiniBrowser），作为应用库的并列页签：
+  - 顶部地址栏：输入网址回车直达，自动补全 `https://` 前缀；前进/后退/刷新。
+  - **下载接管**：实现 `WKDownloadDelegate`，点击页面上的 `.apk` 下载链接即由应用接管下载，落盘到 `~/Library/Application Support/Mango/Downloads/`（重名自动加序号），完成后一键调起 APK Installer 安装（M4 接通）。
+  - 安全边界：仅是通用 WebView，应用不索引、不推荐任何盗版源；用户对访问站点自负其责（与 §三 合法源原则一致）。
+
+---
+
+---
+
+## 五、UI / UX 设计（美观但不复杂）
+
+**布局：三区**
+- 左：实例/模块侧栏（Android 实例、GBA 入口、应用库）
+- 中：模拟器画布（显示区 + 可叠加键位编辑层）
+- 右/底：轻量控制条（旋转、键位开关、设置、全屏）
+
+**风格**
+- 原生 SwiftUI，macOS 14 视觉语言；单一强调色；圆角、克制分隔线。
+- 设置用 sheet 弹窗：性能档位（内存/CPU/图形后端）、默认竖屏或横屏、更新偏好。
+- 所有用户可见字符串走 `Localizable.strings`（中文 base + 英文）。
+
+---
+
+## 六、性能方案（核心诉求）
+
+1. **CPU**：`-accel hvf` 硬件加速；默认分配 4 核 / 可至 8 核，按宿主核数给档位。
+2. **内存**：默认 4 GB，档位 2/4/8 GB；`virtio-balloon` 动态回收。
+3. **图形**：优先 `virtio-gpu-gl` + virgl；若本机实测 virgl 不可用，降级 SwiftShader 并明确提示「性能模式受限」。
+4. **存储 I/O**：`virtio-blk` + 预分配 qcow2，避免动态扩容抖动。
+5. **输入延迟**：Guest socket 直注（非 adb input）；手柄 usb-host 直通；映射表常驻内存、零反射。
+6. **帧率可观测**：内置 FPS 浮层（调试期），便于用户本机调优时量化。
+
+> **性能风险声明**：手游满帧的成败 80% 取决于「macOS 宿主上 virgl 能否跑通且稳定」。这是文档阶段**无法验证**、必须由用户在 Mac 上实测迭代的唯一关键未知数。若 virgl 在目标 macOS 版本上不可行，本项目将退化为「能玩、但重负载 3D 手游帧率有限」的可接受形态，并在 UI 明示。
+
+---
+
+## 七、目录结构（计划）
+
+```
+Mango/
+├── Mango.xcodeproj
+├── Sources/
+│   ├── App/                 # SwiftUI 应用壳、窗口、设置、主布局
+│   ├── Core/
+│   │   ├── VM/              # QEMU 封装、HVF、镜像管理
+│   │   ├── Graphics/        # virgl/virtio 配置、显示
+│   │   ├── Input/           # 映射引擎、InputBridge 客户端、编辑器
+│   │   ├── APK/             # adb 安装、拖拽
+│   │   ├── Catalog/         # F-Droid 集成、下载
+│   │   ├── Updater/         # Sparkle appcast
+│   │   └── GBA/             # mGBA 核心封装
+│   ├── Models/              # MappingProfile / DeviceConfig / AppEntry ...
+│   └── Resources/
+├── GuestTools/              # 开源 InputBridge APK 源码（独立小工程）
+├── Scripts/                 # 构建、签名、打包、生成 appcast
+├── docs/ARCHITECTURE.md     # 本文件
+└── README.md
+```
+
+---
+
+## 八、里程碑 / 路线图
+
+| 阶段 | 内容 | 交付 | 依赖 |
+|---|---|---|---|
+| M0 | 架构与选型文档（本次） | 本文档 | — |
+| M1 | Xcode 工程脚手架 + 空壳可编译 | 能 run 的空 App | M0 |
+| M2 | VM Engine：QEMU 启动 Android-x86（HVF） | 能开机进系统 | M1，需本机实测镜像 |
+| M3 | 输入与键位映射（含 InputBridge APK） | 键盘/手柄→触摸 | M2 |
+| M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 |
+| M5 | 应用下载（F-Droid + 微型内置浏览器）+ 自动更新（Sparkle） | 商店 + 浏览器直下 + 更新提示 | M1 |
+| M6 | 性能调优与实测 | FPS 达标/降级说明 | M2–M5，需本机迭代 |
+| M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
+
+---
+
+## 九、待用户本机实测 / 未决项（诚实列出）
+
+1. **virgl 在目标 macOS 上是否可用、帧率几何**（最高风险，决定手游上限）。
+2. Android-x86 具体选用哪个版本/BlissOS，需实测兼容性。
+3. InputBridge APK 在目标 Android-x86 上的注入权限与稳定性。
+4. 手柄 usb-host 直通在 macOS 上的设备授权体验。
+5. Sparkle 公证流程与 GitHub Releases 发布脚本的最终打通。
+
+---
+
+## 十、下一步（确认后执行）
+
+用户确认本文档方向后，进入 **M1：搭建 Xcode 工程脚手架**，建立可编译的 SwiftUI 空壳与模块目录，随后按 M2→M7 顺序逐项推进。每阶段交付以「可编译 + 该模块真实逻辑 + 双语文档同步 + 记忆日志」为完成标准（沿用用户既有工程纪律）。
