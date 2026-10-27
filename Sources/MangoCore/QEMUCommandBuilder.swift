@@ -7,6 +7,9 @@ import Foundation
 /// - 传 installISO（未安装阶段）：从 ISO 引导（Android-x86 支持 Live 模式，免装先跑）
 /// - 传 diskImage：从 qcow2 系统盘引导
 public enum QEMUCommandBuilder {
+    /// -vnc 127.0.0.1:1 对应的宿主端口
+    public static let vncPort: UInt16 = 5901
+
     public static func buildArguments(config: DeviceConfig,
                                       diskImage: URL?,
                                       installISO: URL? = nil) -> [String] {
@@ -33,9 +36,11 @@ public enum QEMUCommandBuilder {
             args += ["-boot", "order=d"]
         }
 
-        // 图形：virgl 硬件加速优先，软渲染兜底
+        // 图形：virgl 硬件加速优先（egl-headless 提供 GL 渲染），软渲染兜底；
+        // 画面统一经 VNC（127.0.0.1:1，端口 5901）内嵌到应用画布
         args += ["-device", config.graphicsBackend.qemuDevice]
-        args += ["-display", config.graphicsBackend == .virgl ? "cocoa,gl=on" : "cocoa"]
+        args += ["-display", config.graphicsBackend == .virgl ? "egl-headless" : "none"]
+        args += ["-vnc", "127.0.0.1:1"]
 
         // 网络 + adb 端口转发（宿主 5555 → Guest 5555）
         args += ["-netdev", "user,id=net0,hostfwd=tcp::5555-:5555"]

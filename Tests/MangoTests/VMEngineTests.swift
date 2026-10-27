@@ -69,3 +69,15 @@ final class VMEngineTests: XCTestCase {
         XCTAssertFalse(args.contains { $0 == "order=d" })
     }
 }
+
+final class VNCArgsTests: XCTestCase {
+    func testVNCAlwaysEnabledOnLoopback() {
+        let args = QEMUCommandBuilder.buildArguments(config: .default, diskImage: nil)
+        XCTAssertTrue(args.contains("127.0.0.1:1"), "画面必须经 VNC 内嵌")
+        XCTAssertFalse(args.contains("cocoa"), "不得再开 QEMU 独立窗口")
+    }
+
+    func testVNCPortMatchesDisplayNumber() {
+        XCTAssertEqual(QEMUCommandBuilder.vncPort, 5901)
+    }
+}

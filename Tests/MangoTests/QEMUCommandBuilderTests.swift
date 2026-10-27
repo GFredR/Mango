@@ -18,18 +18,18 @@ final class QEMUCommandBuilderTests: XCTestCase {
         XCTAssertTrue(args.contains("8G"))
     }
 
-    func testVirglBackendUsesGLDisplay() {
+    func testVirglBackendUsesEGLHeadless() {
         let args = QEMUCommandBuilder.buildArguments(config: .default, diskImage: disk)
         XCTAssertTrue(args.contains("virtio-vga-gl"))
-        XCTAssertTrue(args.contains("cocoa,gl=on"))
+        XCTAssertTrue(args.contains("egl-headless"), "virgl 必须配 egl-headless 才能在无窗口模式下有 GL")
     }
 
     func testSwiftShaderBackendFallback() {
         let config = DeviceConfig(cpuCores: 2, memoryGB: 2, graphicsBackend: .swiftShader)
         let args = QEMUCommandBuilder.buildArguments(config: config, diskImage: disk)
         XCTAssertTrue(args.contains("virtio-vga"))
-        XCTAssertTrue(args.contains("cocoa"))
-        XCTAssertFalse(args.contains("cocoa,gl=on"), "软渲染不得开启 GL 直通")
+        XCTAssertTrue(args.contains("none"), "软渲染走 -display none")
+        XCTAssertFalse(args.contains("egl-headless"), "软渲染不得开启 GL 直通")
     }
 
     func testAdbPortForwarding() {
