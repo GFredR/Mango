@@ -38,7 +38,10 @@ final class VNCScreenView: NSView {
             self.guestSize = CGSize(width: width, height: height)
             self.window?.makeFirstResponder(self)
         }
+        // 保留 EmulatorView 已挂的 onError 日志钩子，不覆盖
+        let previous = client.onError
         client.onError = { message in
+            previous?(message)
             NSLog("Mango VNC: %@", message)
         }
         needsDisplay = true

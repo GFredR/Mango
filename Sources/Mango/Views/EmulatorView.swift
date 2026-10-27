@@ -55,6 +55,9 @@ struct EmulatorView: View {
             case .running:
                 if vncClient == nil {
                     let client = VNCClient()
+                    client.onError = { [weak vm] message in
+                        vm?.log("[VNC] " + message)
+                    }
                     vncClient = client
                     client.connect(port: QEMUCommandBuilder.vncPort)
                 }

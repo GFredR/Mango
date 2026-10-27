@@ -15,6 +15,12 @@ final class VNCClient {
     private var connection: NWConnection?
     private var buffer = Data()
 
+    /// QEMU 刚启动时 VNC 端口可能还没就绪，连接被拒要退避重试
+    private var port: UInt16 = 0
+    private var attemptsRemaining = 0
+    private var active = false
+    private static let retryIntervalNanos: UInt64 = 500_000_000
+
     private enum Phase { case version, securityTypes, securityResult, serverInit, updates }
     private var phase: Phase = .version
 
@@ -26,36 +32,54 @@ final class VNCClient {
 
     // MARK: - 生命周期
 
-    func connect(port: UInt16) {
+    func connect(port: UInt16, retries: Int = 10) {
         queue.async { [weak self] in
             guard let self else { return }
             self.resetState()
-            guard let endpointPort = NWEndpoint.Port(rawValue: port) else {
-                self.fail("非法 VNC 端口 \(port)")
-                return
-            }
-            let connection = NWConnection(host: NWEndpoint.Host("127.0.0.1"),
-                                          port: endpointPort,
-                                          using: NWParameters.tcp)
-            self.connection = connection
-            connection.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
-                switch state {
-                case .ready:
-                    self.receiveLoop()
-                case .failed(let error):
-                    self.fail("VNC 连接失败：\(error)")
-                default:
-                    break
-                }
-            }
-            connection.start(queue: self.queue)
+            self.port = port
+            self.attemptsRemaining = retries
+            self.active = true
+            self.attempt()
         }
+    }
+
+    private func attempt() {
+        guard active else { return }
+        guard let endpointPort = NWEndpoint.Port(rawValue: port) else {
+            fail("非法 VNC 端口 \(port)")
+            return
+        }
+        let connection = NWConnection(host: NWEndpoint.Host("127.0.0.1"),
+                                      port: endpointPort,
+                                      using: NWParameters.tcp)
+        self.connection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.receiveLoop()
+            case .failed(let error):
+                if self.attemptsRemaining > 0 {
+                    self.attemptsRemaining -= 1
+                    self.connection = nil
+                    self.queue.asyncAfter(deadline: .now() + Double(Self.retryIntervalNanos) / 1_000_000_000) { [weak self] in
+                        self?.attempt()
+                    }
+                } else {
+                    self.fail("VNC 连接失败：\(error)")
+                }
+            default:
+                break
+            }
+        }
+        connection.start(queue: self.queue)
     }
 
     func disconnect() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.active = false
+            self.attemptsRemaining = 0
             self.connection?.cancel()
             self.connection = nil
             self.resetState()

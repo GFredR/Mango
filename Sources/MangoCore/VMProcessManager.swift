@@ -87,16 +87,20 @@ final class VMProcessManager: ObservableObject {
             }
         }
 
+        // 必须在 run() 之前挂好，否则 QEMU 毫秒级秒退时
+        // terminationHandler 先触发、process 还是 nil，死亡事件会被守卫吞掉（实机踩坑）
+        process = p
+
         do {
             try p.run()
         } catch {
+            process = nil
             status = .failed("无法启动 QEMU：\(error.localizedDescription)")
             throw VMError.launchUnderlying(error)
         }
 
         pipe(outPipe.fileHandleForReading)
         pipe(errPipe.fileHandleForReading)
-        process = p
         status = .running
     }
 
@@ -155,6 +159,11 @@ final class VMProcessManager: ObservableObject {
                 self?.appendLog(text)
             }
         }
+    }
+
+    /// 供外部（VNC 客户端等）写日志
+    func log(_ text: String) {
+        appendLog(text)
     }
 
     private func appendLog(_ text: String) {
