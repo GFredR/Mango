@@ -311,7 +311,13 @@ final class VNCClient {
         }
     }
 
-    /// BGRX 小端原始像素 → CGImage（纯函数，可单测）
+    /// BGRX 小端原始像素 → CGImage（纯函数，可单测）。
+    ///
+    /// ⚠️ bitmapInfo 语义经本机 PNG 落盘实证（勿凭文档直觉修改）：
+    /// 线上字节流是 B,G,R,X（QEMU 按 red-shift=16 + 小端写出），
+    /// `noneSkipFirst | byteOrder32Little` 的内存语义恰为 B,G,R,X —— 一字不差、零拷贝。
+    /// 曾经的 `noneSkipLast`（无论是否带 32Little）都会错位：
+    /// 无 32Little 时把字节 0 当红 → 红蓝互换（百度蓝按钮变红）；带 32Little 时跳过字节 0 → 整体偏青。
     nonisolated static func makeImage(from pixels: [UInt8], width: Int, height: Int) -> CGImage? {
         guard width > 0, height > 0, pixels.count >= width * height * 4 else { return nil }
         return pixels.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> CGImage? in
@@ -322,7 +328,7 @@ final class VNCClient {
                                           bitsPerComponent: 8,
                                           bytesPerRow: width * 4,
                                           space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
                                               | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
             return context.makeImage()
         }

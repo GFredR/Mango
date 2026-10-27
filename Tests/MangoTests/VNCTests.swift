@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import Mango
 
 final class VNCTests: XCTestCase {
@@ -201,5 +202,28 @@ extension VNCTests {
         wait(for: [exp], timeout: 2)
 
         XCTAssertNotNil(client.cachedFrame, "帧必须缓存，供晚挂载的视图 replayAndRefresh 补投")
+    }
+}
+
+// MARK: - 通道顺序回归（2026-10-27 实机：百度蓝按钮变红 = R/B 互换）
+
+extension VNCTests {
+    func testMakeImageMapsWireBGRXCorrectly() throws {
+        // 线上字节流 B,G,R,X：纯蓝 = B 通道 255
+        let bluePixel: [UInt8] = [255, 0, 0, 0]
+        let image = try XCTUnwrap(VNCClient.makeImage(from: bluePixel, width: 1, height: 1),
+                                  "makeImage 不应失败")
+        let rep = NSBitmapImageRep(cgImage: image)
+        let color = try XCTUnwrap(rep.colorAt(x: 0, y: 0))
+        XCTAssertEqual(color.redComponent, 0, accuracy: 0.01, "wire B255 不得渲染出红色（红蓝互换回归）")
+        XCTAssertEqual(color.blueComponent, 1, accuracy: 0.01, "wire B255 必须渲染成蓝色")
+
+        // 纯红 = wire 字节 2
+        let redPixel: [UInt8] = [0, 0, 255, 0]
+        let redImage = try XCTUnwrap(VNCClient.makeImage(from: redPixel, width: 1, height: 1))
+        let redRep = NSBitmapImageRep(cgImage: redImage)
+        let redColor = try XCTUnwrap(redRep.colorAt(x: 0, y: 0))
+        XCTAssertEqual(redColor.redComponent, 1, accuracy: 0.01, "wire R255 必须渲染成红色")
+        XCTAssertEqual(redColor.blueComponent, 0, accuracy: 0.01)
     }
 }
