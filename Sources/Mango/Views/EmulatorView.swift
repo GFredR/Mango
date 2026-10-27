@@ -167,7 +167,12 @@ struct EmulatorView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.black.opacity(0.9))
-            if vm.status == .running, let client = vncClient {
+            if vm.status == .running, vm.isInstalling {
+                // 安装器界面画在串口上（VNC 只有 SeaBIOS 静态画面），直接把串口文本投上画布
+                installConsole
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(8)
+            } else if vm.status == .running, let client = vncClient {
                 VNCContainerView(client: client)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
@@ -181,6 +186,18 @@ struct EmulatorView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 安装进度界面：安装器串口文本实时滚动
+    private var installConsole: some View {
+        ScrollView {
+            Text(vm.installLines.joined(separator: "\n"))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Color.green)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+        }
+        .background(Color.black.opacity(0.85))
     }
 
     /// 开箱即用：没有任何镜像时给一键获取入口
@@ -370,7 +387,7 @@ struct EmulatorView: View {
         switch vm.status {
         case .idle: return "未启动"
         case .starting: return "启动中…"
-        case .running: return "运行中"
+        case .running: return vm.isInstalling ? "安装系统中（一次性）…" : "运行中"
         case .stopping: return "正在停止…"
         case .failed: return "失败"
         }

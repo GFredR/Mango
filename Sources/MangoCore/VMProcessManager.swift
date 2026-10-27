@@ -31,6 +31,8 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var vncHostPort: UInt16 = 5901
     /// 安装模式运行中（首次启动把 Android 装进磁盘；画布据此显示安装状态）
     @Published private(set) var isInstalling = false
+    /// 安装器串口输出的清洗文本（画布实时显示，等价 MuMu 的安装进度界面）
+    @Published private(set) var installLines: [String] = []
 
     init() {
         // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
@@ -47,6 +49,10 @@ final class VMProcessManager: ObservableObject {
     private var installerDriver: SerialInstallerDriver?
     private var lastConfig: DeviceConfig?
     private var lastISO: URL?
+    /// 安装在飞标志：从启动安装到 QEMU 退出为止；用于区分「装完退出」与「装到一半被打断」
+    private var installInFlight = false
+    private var installRebootRequested = false
+    private var installMilestones: Set<String> = []
 
     var qemuAvailable: Bool { qemuBinaryPath != nil }
 
@@ -104,6 +110,10 @@ final class VMProcessManager: ObservableObject {
             }
             try Self.createSystemDisk(qemuPath: qemu, at: systemDisk)
             isInstalling = true
+            installInFlight = true
+            installRebootRequested = false
+            installMilestones = []
+            installLines = []
             lastConfig = config
             lastISO = isoURL
             bootTarget = .autoInstall
@@ -176,22 +186,28 @@ final class VMProcessManager: ObservableObject {
                 self.installerDriver?.close_()
                 self.installerDriver = nil
 
-                // 安装模式正常退出（选了 Reboot + -no-reboot）→ 自动重启进入持久化系统
-                if self.isInstalling && proc.terminationStatus == 0 {
+                // 安装在飞：区分「装完选了 Reboot」与「装到一半被打断」
+                if self.installInFlight {
+                    self.installInFlight = false
                     self.isInstalling = false
-                    self.appendLog("[安装] 完成！正在自动重启进入已安装的系统…")
-                    self.status = .idle
-                    if let config = self.lastConfig {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                            guard let self, self.process == nil else { return }
-                            do {
-                                try self.start(config: config, isoURL: self.lastISO)
-                            } catch {
-                                self.status = .failed("安装后自动启动失败：\(error.localizedDescription)")
+                    if self.installRebootRequested && proc.terminationStatus == 0 {
+                        self.appendLog("[安装] 完成！正在自动重启进入已安装的系统…")
+                        self.status = .idle
+                        if let config = self.lastConfig {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                                guard let self, self.process == nil else { return }
+                                do {
+                                    try self.start(config: config, isoURL: self.lastISO)
+                                } catch {
+                                    self.status = .failed("安装后自动启动失败：\(error.localizedDescription)")
+                                }
                             }
                         }
+                        return
                     }
-                    return
+                    // 中断（用户退出/崩溃）：半截系统盘直接删掉，下次重新安装
+                    try? FileManager.default.removeItem(at: AppPaths.systemDiskURL)
+                    self.appendLog("[安装] 安装被中断，已清理半截系统盘，下次点「启动」将重新安装")
                 }
                 self.isInstalling = false
 
@@ -220,22 +236,52 @@ final class VMProcessManager: ObservableObject {
         pipe(errPipe.fileHandleForReading)
         status = .running
 
-        // 安装模式：接串口驱动安装完成对话框（选 Reboot 退场）
+        // 安装模式：接串口驱动安装完成对话框（选 Reboot 退场），并把安装器界面投到画布
         if case .autoInstall = bootTarget {
             let driver = SerialInstallerDriver()
             driver.onOutput = { [weak self] text in
-                // dialog 重绘很多，只记录含实质文字的行
-                let meaningful = text.components(separatedBy: .newlines)
-                    .filter { $0.contains("Congratulations") || $0.contains("Installing") || $0.contains("Writing") }
-                if !meaningful.isEmpty {
-                    self?.appendLog("[安装] " + meaningful.joined(separator: " "))
-                }
+                self?.consumeInstallerOutput(text)
             }
             driver.onRebootRequested = { [weak self] in
+                self?.installRebootRequested = true
                 self?.appendLog("[安装] 安装完成，已选择重启（QEMU 即将退出）")
             }
             installerDriver = driver
             driver.connect(path: AppPaths.installSocketPath)
+        }
+    }
+
+    /// 清洗安装器串口输出 → 画布行缓冲 + 里程碑日志
+    private func consumeInstallerOutput(_ text: String) {
+        var cleaned = text.replacingOccurrences(
+            of: "\\x1b\\[[0-9;?]*[a-zA-Z]|\\x1b[()][A-B0]|\\x1b[>=]|\\x0f|\\x0e|\\r",
+            with: "", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: "\u{0}", with: "")
+        var newLines: [String] = []
+        for rawLine in cleaned.components(separatedBy: "\n") {
+            let line = rawLine
+                .trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: "[^\\x20-\\x7e\\u4e00-\\u9fff]", with: "", options: .regularExpression)
+            guard line.count >= 4, line.rangeOfCharacter(from: .letters) != nil else { continue }
+            if installLines.last == line { continue } // 重绘去重
+            installLines.append(line)
+            newLines.append(line)
+        }
+        if installLines.count > 40 {
+            installLines.removeFirst(installLines.count - 40)
+        }
+        // 里程碑日志（每个阶段只记一次）
+        let milestones: [(String, String)] = [
+            ("Choose Partition", "正在分区虚拟磁盘…"),
+            ("Choose filesystem", "正在格式化（ext4）…"),
+            ("Installing Android-x86", "正在复制系统文件（最大头，约 2-3 分钟）…"),
+            ("Do you want to install boot loader", "正在安装 GRUB 引导…"),
+            ("Congratulations", "安装完成！"),
+        ]
+        for (needle, message) in milestones where newLines.contains(where: { $0.contains(needle) })
+            && !installMilestones.contains(needle) {
+            installMilestones.insert(needle)
+            appendLog("[安装] " + message)
         }
     }
 
