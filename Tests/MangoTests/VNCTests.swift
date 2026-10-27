@@ -140,3 +140,45 @@ extension VNCTests {
         XCTAssertEqual(Array(client.buffer), [0xAB, 0xCD])
     }
 }
+
+// MARK: - 帧解析回归（2026-10-27 实机：矩形头从未被解析，首帧渲染成全零黑屏）
+
+extension VNCTests {
+    func testFramebufferUpdateParsesRectAndRenders() {
+        let client = VNCClient()
+        var bytes: [UInt8] = Array("RFB 003.008\n".utf8) + [1, 1] + [0, 0, 0, 0] + makeServerInitBytes()
+        // FramebufferUpdate 头：type0 pad nrect=1
+        bytes += [0, 0, 0, 1]
+        // 矩形头：x0 y0 w4 h2 enc Raw0
+        bytes += [0, 0, 0, 0, 0, 4, 0, 2] + [0, 0, 0, 0]
+        // 像素 BGRX × 8
+        let pixel: [UInt8] = [0x10, 0x20, 0x30, 0xFF]
+        for _ in 0..<(4 * 2) { bytes += pixel }
+        client.buffer = Data(bytes)
+
+        let exp = expectation(description: "onFrame")
+        var received: CGImage?
+        client.onFrame = { image in received = image; exp.fulfill() }
+        client.processBuffer()
+        wait(for: [exp], timeout: 2)
+
+        XCTAssertEqual(client.phase, .updates)
+        XCTAssertTrue(client.buffer.isEmpty)
+        let image = try! XCTUnwrap(received)
+        XCTAssertEqual(image.width, 4)
+        XCTAssertEqual(image.height, 2)
+    }
+
+    func testFramebufferUpdateWithZeroRectsStillRenders() {
+        let client = VNCClient()
+        var bytes: [UInt8] = Array("RFB 003.008\n".utf8) + [1, 1] + [0, 0, 0, 0] + makeServerInitBytes()
+        bytes += [0, 0, 0, 0] // nrect=0 的 update
+        client.buffer = Data(bytes)
+
+        let exp = expectation(description: "onFrame")
+        client.onFrame = { _ in exp.fulfill() }
+        client.processBuffer()
+        wait(for: [exp], timeout: 2)
+        XCTAssertTrue(client.buffer.isEmpty)
+    }
+}

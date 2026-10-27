@@ -194,6 +194,15 @@ final class VNCClient {
                 return true
             }
         }
+        // 还有矩形未收，但矩形头尚未解析（⚠️ 此前漏了这一步：矩形头字节被当成
+        // 下一条消息重新解释，首矩形 x 高字节恰为 0 又被当作 nrect=0 的 update，
+        // 导致渲染全零黑帧——实机踩坑）
+        if rectsRemaining > 0 {
+            guard let (rect, _) = RFB.parseRectHeader(buffer, at: 0) else { return false }
+            consume(12)
+            currentRect = rect
+            return processUpdateMessages()
+        }
         guard let type = buffer.first else { return false }
         switch type {
         case 0: // FramebufferUpdate
