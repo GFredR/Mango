@@ -17,16 +17,39 @@ public enum ISOBootAssets {
         }
     }
 
-    /// 内核命令行：SETUPWIZARD=0 跳过设置向导；SRC=/ 指向 ISO 根目录。
+    /// 内核命令行。SETUPWIZARD=0 跳过设置向导；SRC 指向系统目录
+    ///（Live 引导 = ISO 根；持久化引导 = 装好的分区路径，如 /android-9.0-r2）。
     /// nomodeset 仅软件渲染需要（VESA + SwiftShader 保命路径）；
     /// virgl 硬件加速必须走 virtio-gpu DRM，加 nomodeset 会把 3D 加速一并禁掉。
-    public static func kernelCommandLine(softwareRendering: Bool) -> String {
-        var parts = ["root=/dev/ram0", "androidboot.hardware=android_x86_64", "SRC=/"]
+    /// autoInstall：AUTO_INSTALL=force 走 Android-x86 安装器的全自动路径（零交互），
+    ///   且必须带串口控制台（App 经串口在安装完成的对话框里选择 Reboot 退场）。
+    public static func kernelCommandLine(softwareRendering: Bool,
+                                         src: String = "/",
+                                         autoInstall: Bool = false,
+                                         serialConsole: Bool = false) -> String {
+        var parts = ["root=/dev/ram0", "androidboot.hardware=android_x86_64", "SRC=\(src)"]
+        if serialConsole {
+            parts += ["console=ttyS0", "androidboot.console=ttyS0"]
+        }
+        if autoInstall {
+            parts.append("AUTO_INSTALL=force")
+        }
         if softwareRendering {
             parts.append("nomodeset")
         }
         parts.append("SETUPWIZARD=0")
         return parts.joined(separator: " ")
+    }
+
+    /// 从 ISO 文件名推导安装后的系统目录名：
+    /// android-x86_64-9.0-r2.iso → android-9.0-r2（安装脚本 asrc = android-$VER）
+    public static func installedSrcPath(for iso: URL?) -> String {
+        guard let name = iso?.lastPathComponent else { return "android-9.0-r2" }
+        // android-x86_64-9.0-r2.iso → 9.0-r2
+        guard let range = name.range(of: #"(\d+\.\d+-r\d+)"#, options: .regularExpression) else {
+            return "android-9.0-r2"
+        }
+        return "android-\(name[range])"
     }
 
     public static func assetsDirectory(for iso: URL, base: URL) -> URL {

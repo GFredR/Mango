@@ -242,7 +242,7 @@ struct EmulatorView: View {
 
     private var canvasTitle: String {
         switch vm.status {
-        case .running: return "Android-x86 运行中"
+        case .running: return vm.isInstalling ? "正在安装 Android 系统…" : "Android-x86 运行中"
         case .starting: return "正在启动…"
         case .stopping: return "正在停止…"
         case .failed: return "启动失败"
@@ -252,6 +252,9 @@ struct EmulatorView: View {
 
     private var canvasSubtitle: String {
         if vm.status == .running {
+            if vm.isInstalling {
+                return "首次启动正在把系统安装到虚拟磁盘（一次性，约 3-5 分钟）。\n完成后会自动重启进入系统，之后数据会一直保留。"
+            }
             return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射编辑器将在 M3.5 接入。"
         }
         return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"

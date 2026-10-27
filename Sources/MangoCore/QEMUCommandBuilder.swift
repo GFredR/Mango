@@ -7,15 +7,23 @@ import Foundation
 /// - 传 installISO（未安装阶段）：从 ISO 引导（Android-x86 支持 Live 模式，免装先跑）
 /// - 传 diskImage：从 qcow2 系统盘引导
 public enum QEMUCommandBuilder {
-    /// -vnc 127.0.0.1:1 对应的宿主端口
-    public static let vncPort: UInt16 = 5901
+    /// 引导目标：
+    /// - liveISO：Live 模式从 ISO 引导（未安装盘时的旧路径）
+    /// - autoInstall：首次启动把 Android-x86 全自动安装到磁盘（AUTO_INSTALL=force 零交互）
+    /// - persistent(srcPath)：从装好的磁盘引导（SRC 指向分区内的系统目录），数据持久化
+    public enum BootTarget: Equatable {
+        case liveISO
+        case autoInstall
+        case persistent(srcPath: String)
+    }
 
     public static func buildArguments(config: DeviceConfig,
                                       diskImage: URL?,
                                       installISO: URL? = nil,
                                       bootAssets: ISOBootAssets.Assets? = nil,
                                       adbHostPort: UInt16 = 5555,
-                                      vncPort: UInt16 = 5901) -> [String] {
+                                      vncPort: UInt16 = 5901,
+                                      bootTarget: BootTarget = .liveISO) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速；-name mango 是孤儿清理的识别标记
@@ -40,14 +48,41 @@ public enum QEMUCommandBuilder {
         }
 
         // 直启内核（跳过 ISO GRUB；命令行按后端决定，见 ISOBootAssets 注释）
-        if let assets = bootAssets {
-            args += ["-kernel", assets.kernel.path]
-            args += ["-initrd", assets.initrd.path]
-            args += ["-append", ISOBootAssets.kernelCommandLine(
-                softwareRendering: config.graphicsBackend == .swiftShader)]
-        } else if installISO != nil {
-            // 抽取失败时的兜底：仍从光驱 GRUB 引导（旧路径，仅 Live 控制台可用）
-            args += ["-boot", "order=d"]
+        switch bootTarget {
+        case .autoInstall:
+            if let assets = bootAssets {
+                args += ["-kernel", assets.kernel.path]
+                args += ["-initrd", assets.initrd.path]
+                args += ["-append", ISOBootAssets.kernelCommandLine(
+                    softwareRendering: config.graphicsBackend == .swiftShader,
+                    src: "/",
+                    autoInstall: true,
+                    serialConsole: true)]
+            } else if installISO != nil {
+                args += ["-boot", "order=d"]
+            }
+            // 安装完成的对话框选 Reboot 后，guest 重启即退出 QEMU（不再循环重装）
+            args += ["-no-reboot"]
+        case .persistent(let srcPath):
+            if let assets = bootAssets {
+                args += ["-kernel", assets.kernel.path]
+                args += ["-initrd", assets.initrd.path]
+                args += ["-append", ISOBootAssets.kernelCommandLine(
+                    softwareRendering: config.graphicsBackend == .swiftShader,
+                    src: srcPath)]
+            } else {
+                // 无内核资产时从磁盘自身的 GRUB 引导（安装时装了 GRUB）
+                args += ["-boot", "order=c"]
+            }
+        case .liveISO:
+            if let assets = bootAssets {
+                args += ["-kernel", assets.kernel.path]
+                args += ["-initrd", assets.initrd.path]
+                args += ["-append", ISOBootAssets.kernelCommandLine(
+                    softwareRendering: config.graphicsBackend == .swiftShader)]
+            } else if installISO != nil {
+                args += ["-boot", "order=d"]
+            }
         }
 
         // 图形：virgl 硬件加速优先（egl-headless 提供 GL 渲染），软渲染兜底；

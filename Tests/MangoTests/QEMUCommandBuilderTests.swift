@@ -150,3 +150,53 @@ final class QEMUCommandBuilderTests: XCTestCase {
         XCTAssertEqual(decoded, profile)
     }
 }
+
+// MARK: - 持久化安装（2026-10-27：AUTO_INSTALL=force 全自动安装 + 磁盘持久化引导，全流程实机验证）
+
+final class BootTargetTests: XCTestCase {
+    private let disk = URL(fileURLWithPath: "/tmp/a.qcow2")
+    private let iso = URL(fileURLWithPath: "/tmp/android-x86_64-9.0-r2.iso")
+    private let assets = ISOBootAssets.Assets(
+        kernel: URL(fileURLWithPath: "/tmp/boot-assets/kernel"),
+        initrd: URL(fileURLWithPath: "/tmp/boot-assets/initrd.img"))
+
+    func testAutoInstallCmdline() {
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: disk,
+                                                     installISO: iso,
+                                                     bootAssets: assets,
+                                                     bootTarget: .autoInstall)
+        XCTAssertTrue(args.contains("-no-reboot"), "安装完成 Reboot 后 QEMU 必须退出")
+        guard let i = args.firstIndex(of: "-append") else { return XCTFail("缺 -append") }
+        let cmdline = args[args.index(after: i)]
+        XCTAssertTrue(cmdline.contains("AUTO_INSTALL=force"), "全自动安装参数")
+        XCTAssertTrue(cmdline.contains("SRC=/"), "安装源是 ISO 根")
+        XCTAssertTrue(cmdline.contains("console=ttyS0"), "串口控制台供驱动选 Reboot")
+        XCTAssertTrue(args.contains { $0.contains("id=hd0") }, "安装目标盘必须挂载")
+        XCTAssertTrue(args.contains { $0.contains("media=cdrom") }, "安装源 ISO 必须挂载")
+    }
+
+    func testPersistentCmdline() {
+        // 运行时 effectiveBackend 会把 virgl 回退成 swiftShader（无 egl-headless 的 QEMU）
+        let config = DeviceConfig(cpuCores: 4, memoryGB: 4, graphicsBackend: .swiftShader)
+        let args = QEMUCommandBuilder.buildArguments(config: config,
+                                                     diskImage: disk,
+                                                     installISO: nil,
+                                                     bootAssets: assets,
+                                                     bootTarget: .persistent(srcPath: "/android-9.0-r2"))
+        XCTAssertFalse(args.contains { $0.contains("media=cdrom") }, "持久化引导不需要 ISO")
+        guard let i = args.firstIndex(of: "-append") else { return XCTFail("缺 -append") }
+        let cmdline = args[args.index(after: i)]
+        XCTAssertTrue(cmdline.contains("SRC=/android-9.0-r2"), "从分区内的系统目录引导")
+        XCTAssertTrue(cmdline.contains("nomodeset"), "当前 MacPorts QEMU 无 virgl，保持软渲染路径")
+        XCTAssertFalse(cmdline.contains("AUTO_INSTALL"), "不得再触发安装")
+    }
+
+    func testInstalledSrcPathParsing() {
+        XCTAssertEqual(ISOBootAssets.installedSrcPath(
+            for: URL(fileURLWithPath: "/x/android-x86_64-9.0-r2.iso")), "android-9.0-r2")
+        XCTAssertEqual(ISOBootAssets.installedSrcPath(
+            for: URL(fileURLWithPath: "weird-name.iso")), "android-9.0-r2", "解析失败回退默认")
+        XCTAssertEqual(ISOBootAssets.installedSrcPath(for: nil), "android-9.0-r2")
+    }
+}

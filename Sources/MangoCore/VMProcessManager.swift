@@ -29,6 +29,8 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var adbHostPort: UInt16 = 5555
     /// 本次运行实际使用的 VNC 宿主端口（动态分配；孤儿 QEMU 可能占着 5901，实机踩坑）
     @Published private(set) var vncHostPort: UInt16 = 5901
+    /// 安装模式运行中（首次启动把 Android 装进磁盘；画布据此显示安装状态）
+    @Published private(set) var isInstalling = false
 
     init() {
         // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
@@ -42,6 +44,9 @@ final class VMProcessManager: ObservableObject {
 
     private var process: Process?
     private let maxLogChunks = 400
+    private var installerDriver: SerialInstallerDriver?
+    private var lastConfig: DeviceConfig?
+    private var lastISO: URL?
 
     var qemuAvailable: Bool { qemuBinaryPath != nil }
 
@@ -57,7 +62,8 @@ final class VMProcessManager: ObservableObject {
 
     /// 启动虚拟机。
     /// - isoURL：Android-x86 Live/安装 ISO（M2 阶段主路径）
-    /// - diskImage：qcow2 系统盘（安装流程落地后启用）
+    /// - isoURL：Android-x86 Live/安装 ISO（首次安装时必需；已安装后仅用于重新抽取内核资产）
+    /// - diskImage：外部指定的 qcow2（一般不用；系统盘固定走 AppPaths.systemDiskURL）
     func start(config: DeviceConfig,
                isoURL: URL?,
                diskImage: URL? = nil) throws {
@@ -82,15 +88,47 @@ final class VMProcessManager: ObservableObject {
                                            memoryGB: config.memoryGB,
                                            graphicsBackend: effectiveBackend)
 
-        // 从 ISO 抽取 kernel/initrd 直启（绕过 GRUB 默认条目的黑屏坑）
+        // ── 持久化编排：磁盘不存在 → 全自动安装；存在 → 从磁盘引导（数据持久化）──
+        let systemDisk = diskImage ?? AppPaths.systemDiskURL
+        let installing = !FileManager.default.fileExists(atPath: systemDisk.path)
+        let bootTarget: QEMUCommandBuilder.BootTarget
+        var effectiveISO = isoURL
+
+        if installing {
+            guard let iso = isoURL else {
+                status = .failed("首次启动需要 Android-x86 安装镜像（ISO）")
+                throw VMError.launchUnderlying(
+                    NSError(domain: "Mango", code: 3,
+                            userInfo: [NSLocalizedDescriptionKey: "缺少安装镜像"])
+                )
+            }
+            try Self.createSystemDisk(qemuPath: qemu, at: systemDisk)
+            isInstalling = true
+            lastConfig = config
+            lastISO = isoURL
+            bootTarget = .autoInstall
+            appendLog("[安装] 首次启动：正在把 Android 系统安装到虚拟磁盘（一次性，约 3-5 分钟），完成后自动重启进入系统")
+        } else {
+            isInstalling = false
+            bootTarget = .persistent(srcPath: ISOBootAssets.installedSrcPath(for: isoURL))
+            appendLog("[引导] 从已安装的系统盘启动（数据持久化）")
+        }
+
+        // 从 ISO 抽取 kernel/initrd 直启（缓存于 boot-assets；已安装后可无 ISO 复用缓存）
         var bootAssets: ISOBootAssets.Assets?
-        if let iso = isoURL {
+        if let iso = effectiveISO {
             do {
                 let directory = ISOBootAssets.assetsDirectory(for: iso, base: AppPaths.baseDirectory)
                 bootAssets = try ISOBootAssets.extract(from: iso, into: directory)
-                appendLog("[引导] 已抽取内核直启（软件渲染 + 跳过设置向导）")
+                appendLog("[引导] 已抽取内核直启")
             } catch {
                 appendLog("⚠️ 内核抽取失败，回退 GRUB 引导：\(error.localizedDescription)")
+            }
+        } else if case .persistent = bootTarget {
+            // 无 ISO 时尝试从既有 boot-assets 缓存取（取目录名任一即可）
+            bootAssets = Self.cachedBootAssets(base: AppPaths.baseDirectory)
+            if bootAssets == nil {
+                appendLog("⚠️ 无内核缓存且未选 ISO，将从磁盘自带 GRUB 引导")
             }
         }
 
@@ -115,11 +153,12 @@ final class VMProcessManager: ObservableObject {
         vncHostPort = vncPort
 
         let args = QEMUCommandBuilder.buildArguments(config: effectiveConfig,
-                                                     diskImage: diskImage,
-                                                     installISO: isoURL,
+                                                     diskImage: systemDisk,
+                                                     installISO: effectiveISO,
                                                      bootAssets: bootAssets,
                                                      adbHostPort: adbPort,
-                                                     vncPort: vncPort)
+                                                     vncPort: vncPort,
+                                                     bootTarget: bootTarget)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()
@@ -134,6 +173,28 @@ final class VMProcessManager: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.process === proc else { return }
                 self.process = nil
+                self.installerDriver?.close_()
+                self.installerDriver = nil
+
+                // 安装模式正常退出（选了 Reboot + -no-reboot）→ 自动重启进入持久化系统
+                if self.isInstalling && proc.terminationStatus == 0 {
+                    self.isInstalling = false
+                    self.appendLog("[安装] 完成！正在自动重启进入已安装的系统…")
+                    self.status = .idle
+                    if let config = self.lastConfig {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                            guard let self, self.process == nil else { return }
+                            do {
+                                try self.start(config: config, isoURL: self.lastISO)
+                            } catch {
+                                self.status = .failed("安装后自动启动失败：\(error.localizedDescription)")
+                            }
+                        }
+                    }
+                    return
+                }
+                self.isInstalling = false
+
                 if proc.terminationStatus == 0 {
                     self.status = .idle
                     self.appendLog("[QEMU 正常退出]")
@@ -158,12 +219,69 @@ final class VMProcessManager: ObservableObject {
         pipe(outPipe.fileHandleForReading)
         pipe(errPipe.fileHandleForReading)
         status = .running
+
+        // 安装模式：接串口驱动安装完成对话框（选 Reboot 退场）
+        if case .autoInstall = bootTarget {
+            let driver = SerialInstallerDriver()
+            driver.onOutput = { [weak self] text in
+                // dialog 重绘很多，只记录含实质文字的行
+                let meaningful = text.components(separatedBy: .newlines)
+                    .filter { $0.contains("Congratulations") || $0.contains("Installing") || $0.contains("Writing") }
+                if !meaningful.isEmpty {
+                    self?.appendLog("[安装] " + meaningful.joined(separator: " "))
+                }
+            }
+            driver.onRebootRequested = { [weak self] in
+                self?.appendLog("[安装] 安装完成，已选择重启（QEMU 即将退出）")
+            }
+            installerDriver = driver
+            driver.connect(path: AppPaths.installSocketPath)
+        }
+    }
+
+    // MARK: - 安装辅助
+
+    /// 用 qemu-img 创建 8G 系统盘（qcow2 稀疏分配，实际占用按需增长）
+    nonisolated static func createSystemDisk(qemuPath: String, at url: URL) throws {
+        let img = (qemuPath as NSString).deletingLastPathComponent + "/qemu-img"
+        let p = Process()
+        let tool = FileManager.default.fileExists(atPath: img) ? img : "/opt/local/bin/qemu-img"
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = ["create", "-f", "qcow2", url.path, "8G"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            throw NSError(domain: "Mango", code: 10,
+                          userInfo: [NSLocalizedDescriptionKey: "创建系统盘失败（qemu-img 退出码 \(p.terminationStatus)）"])
+        }
+    }
+
+    /// 从既有 boot-assets 缓存目录取内核资产（已安装后无 ISO 也能直启）
+    nonisolated static func cachedBootAssets(base: URL) -> ISOBootAssets.Assets? {
+        let dir = base.appendingPathComponent("boot-assets", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        for entry in entries.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }) {
+            let kernel = entry.appendingPathComponent("kernel")
+            let initrd = entry.appendingPathComponent("initrd.img")
+            if FileManager.default.fileExists(atPath: kernel.path),
+               FileManager.default.fileExists(atPath: initrd.path) {
+                return ISOBootAssets.Assets(kernel: kernel, initrd: initrd)
+            }
+        }
+        return nil
     }
 
     /// 优雅停止：SIGTERM，3 秒未退再 SIGKILL
     func stop() {
         guard let p = process else { return }
         status = .stopping
+        isInstalling = false
+        installerDriver?.close_()
+        installerDriver = nil
         appendLog("[发送 SIGTERM]")
         p.terminate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in

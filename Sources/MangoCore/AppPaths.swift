@@ -19,6 +19,16 @@ enum AppPaths {
         baseDirectory.appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    /// 持久化系统盘（首次启动自动安装 Android-x86 到这里；存在 = 已安装）
+    static var systemDiskURL: URL {
+        baseDirectory.appendingPathComponent("android.qcow2")
+    }
+
+    /// 安装模式串口 socket 路径（SerialInstallerDriver 用）
+    static var installSocketPath: String {
+        baseDirectory.appendingPathComponent("install.sock").path
+    }
+
     static func ensureDirectories() {
         for dir in [baseDirectory, imagesDirectory, downloadsDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
