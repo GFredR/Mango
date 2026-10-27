@@ -92,6 +92,9 @@ struct EmulatorView: View {
             Spacer()
 
             Picker("引导介质", selection: $selectedImageID) {
+                if images.images.isEmpty {
+                    Text("未选择镜像").tag(URL?.none)
+                }
                 ForEach(images.images) { image in
                     Text(image.name).tag(image.url as URL?)
                 }
@@ -112,7 +115,7 @@ struct EmulatorView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(vm.status == .running ? .red : .green)
-            .disabled(!canStart && vm.status != .running)
+            .disabled(vm.status == .starting || vm.status == .stopping)
 
             Button(showLogs ? "隐藏日志" : "日志") {
                 showLogs.toggle()
@@ -274,10 +277,6 @@ struct EmulatorView: View {
         images.images.first { $0.url == selectedImageID }
     }
 
-    private var canStart: Bool {
-        vm.qemuAvailable && selectedImage != nil
-    }
-
     private var statusText: String {
         switch vm.status {
         case .idle: return "未启动"
@@ -302,12 +301,17 @@ struct EmulatorView: View {
             vm.stop()
             return
         }
+        // 没有引导介质时不报错，直接带用户走导入流程
+        guard let image = selectedImage else {
+            pickImage()
+            return
+        }
         do {
             try vm.start(
                 config: DeviceConfig(cpuCores: cpuCores,
                                      memoryGB: memoryGB,
                                      graphicsBackend: graphicsBackend),
-                isoURL: selectedImage?.url
+                isoURL: image.url
             )
         } catch {
             showError(error.localizedDescription)
