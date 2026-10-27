@@ -24,6 +24,12 @@ final class VNCClient {
     private var active = false
     private static let retryIntervalNanos: UInt64 = 500_000_000
 
+    /// 诊断日志钩子（主线程回调）；接入 App 日志面板排查连接层问题
+    var debugLog: ((String) -> Void)?
+    private func vlog(_ message: String) {
+        DispatchQueue.main.async { [weak self] in self?.debugLog?(message) }
+    }
+
     enum Phase { case version, securityTypes, securityResult, serverInit, updates }
     var phase: Phase = .version
 
@@ -39,8 +45,10 @@ final class VNCClient {
     // MARK: - 生命周期
 
     func connect(port: UInt16, retries: Int = 10) {
-        queue.async { [weak self] in
-            guard let self else { return }
+        vlog("connect(port: \(port)) 被调用")
+        // ⚠️ 强捕获 self（不用 [weak self]）：一次性闭包执行完即释放；曾出现
+        // 「闭包执行时客户端已被释放 → guard 静默退出 → 零连接零报错」的竞态
+        queue.async {
             self.resetState()
             self.port = port
             self.attemptsRemaining = retries
@@ -62,11 +70,21 @@ final class VNCClient {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
+            case .setup:
+                break
+            case .preparing:
+                self.vlog("连接准备中…")
             case .ready:
+                self.vlog("已连接，开始 RFB 握手")
                 self.receiveLoop()
+            case .waiting(let error):
+                // ⚠️ Network.framework 的 ECONNREFUSED 常表现为 waiting 而非 failed，
+                // 不处理就永远静默卡死（实机踩坑）
+                self.vlog("连接等待中（服务端可能未就绪）：\(error)")
             case .failed(let error):
                 if self.attemptsRemaining > 0 {
                     self.attemptsRemaining -= 1
+                    self.vlog("连接失败，\(self.attemptsRemaining) 次重试剩余：\(error)")
                     self.connection = nil
                     self.queue.asyncAfter(deadline: .now() + Double(Self.retryIntervalNanos) / 1_000_000_000) { [weak self] in
                         self?.attempt()
@@ -74,7 +92,9 @@ final class VNCClient {
                 } else {
                     self.fail("VNC 连接失败：\(error)")
                 }
-            default:
+            case .cancelled:
+                break
+            @unknown default:
                 break
             }
         }
@@ -175,6 +195,7 @@ final class VNCClient {
                 phase = .updates
                 let w = width
                 let h = height
+                vlog("握手完成，分辨率 \(w)x\(h)，进入帧循环")
                 DispatchQueue.main.async { [weak self] in self?.onReady?(w, h) }
 
             case .updates:
@@ -265,6 +286,9 @@ final class VNCClient {
 
     private func renderAndRequest() {
         if let image = Self.makeImage(from: framebuffer, width: width, height: height) {
+            if cachedFrame == nil {
+                vlog("首帧已渲染 \(image.width)x\(image.height)")
+            }
             cachedFrame = image
             DispatchQueue.main.async { [weak self] in self?.onFrame?(image) }
         }

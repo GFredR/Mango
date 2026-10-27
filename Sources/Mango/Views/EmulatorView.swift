@@ -53,9 +53,13 @@ struct EmulatorView: View {
         .onChange(of: vm.status) { _, newStatus in
             switch newStatus {
             case .running:
+                vm.log("[VNC] 状态=运行中，准备连接端口 \(vm.vncHostPort)")
                 if vncClient == nil {
                     let client = VNCClient()
                     client.onError = { [weak vm] message in
+                        vm?.log("[VNC] " + message)
+                    }
+                    client.debugLog = { [weak vm] message in
                         vm?.log("[VNC] " + message)
                     }
                     vncClient = client
@@ -66,6 +70,25 @@ struct EmulatorView: View {
                 vncClient = nil
             default:
                 break
+            }
+        }
+        // 看门狗：运行中但 8 秒仍未进入帧循环 → 强制重建连接（自愈，无论卡在哪一层）
+        .task(id: vm.status) {
+            guard case .running = vm.status else { return }
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled, case .running = vm.status else { return }
+            if vncClient?.phase != .updates {
+                vm.log("[VNC] 8 秒未进入帧循环，强制重连")
+                vncClient?.disconnect()
+                let client = VNCClient()
+                client.onError = { [weak vm] message in
+                    vm?.log("[VNC] " + message)
+                }
+                client.debugLog = { [weak vm] message in
+                    vm?.log("[VNC] " + message)
+                }
+                vncClient = client
+                client.connect(port: vm.vncHostPort)
             }
         }
         .onChange(of: fetcher.state) { _, newState in
