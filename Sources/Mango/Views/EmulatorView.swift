@@ -14,7 +14,6 @@ struct EmulatorView: View {
     @AppStorage("device.graphicsBackend") private var graphicsBackend = DeviceConfig.GraphicsBackend.virgl
 
     @State private var selectedImageID: URL?
-    @State private var isLandscape = true
     @State private var isMappingEditing = false
     @State private var showLogs = false
     @State private var lastError: String?
@@ -295,11 +294,19 @@ struct EmulatorView: View {
     private var controlBar: some View {
         HStack(spacing: 14) {
             Button {
-                isLandscape.toggle()
+                vm.toggleOrientation()
             } label: {
-                Label(isLandscape ? "切换竖屏" : "切换横屏",
+                Label(vm.isPortrait ? "切换横屏" : "切换竖屏",
                       systemImage: "arrow.triangle.2.circlepath")
             }
+            .disabled(vm.status != .running)
+
+            Button {
+                vm.installChineseIME()
+            } label: {
+                Label("中文输入法", systemImage: "globe")
+            }
+            .disabled(vm.status != .running || vm.imeInstalling)
 
             mappingButton
 

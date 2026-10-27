@@ -23,7 +23,8 @@ public enum QEMUCommandBuilder {
                                       bootAssets: ISOBootAssets.Assets? = nil,
                                       adbHostPort: UInt16 = 5555,
                                       vncPort: UInt16 = 5901,
-                                      bootTarget: BootTarget = .liveISO) -> [String] {
+                                      bootTarget: BootTarget = .liveISO,
+                                      serialSocketPath: String? = nil) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速；-name mango 是孤儿清理的识别标记
@@ -99,6 +100,12 @@ public enum QEMUCommandBuilder {
         args += ["-device", "qemu-xhci,id=xhci"]
         args += ["-device", "usb-kbd"]
         args += ["-device", "usb-tablet"]
+
+        // 串口控制台（宿主 AF_UNIX）：安装驱动 / guest 命令通道都从这里走。
+        // ⚠️ 曾经漏传 -serial：安装驱动连的是无人监听的 socket（安装全靠 AUTO_INSTALL 兜底）
+        if let serial = serialSocketPath {
+            args += ["-serial", "unix:\(serial),server,nowait"]
+        }
 
         return args
     }

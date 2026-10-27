@@ -200,3 +200,52 @@ final class BootTargetTests: XCTestCase {
         XCTAssertEqual(ISOBootAssets.installedSrcPath(for: nil), "android-9.0-r2")
     }
 }
+
+// MARK: - 串口命令通道 + 竖屏 + 输入法（2026-10-27 实机验证：wm size 竖排 / Trime 端到端安装）
+
+final class GuestConsoleTests: XCTestCase {
+    func testSerialSocketForwardedToQemu() {
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: URL(fileURLWithPath: "/tmp/a.qcow2"),
+                                                     serialSocketPath: "/tmp/console.sock")
+        guard let i = args.firstIndex(of: "-serial") else { return XCTFail("必须传 -serial（曾经漏传导致安装驱动连空）") }
+        XCTAssertEqual(args[args.index(after: i)], "unix:/tmp/console.sock,server,nowait")
+    }
+
+    func testMarkerRegexMatchesOnlyExpandedForm() {
+        let regex = try! NSRegularExpression(pattern: "__mangodone[0-9]+__([0-9]+)__")
+        // 输出行是 __mangodone7__0__；回显行含字面 $__ 不得命中
+        let output = "wm size reset\n__mangodone7__0__\n"
+        XCTAssertEqual(regex.numberOfMatches(in: output, range: NSRange(output.startIndex..., in: output)), 1)
+        let echo = "echo __mangodone7__$?__\n"
+        XCTAssertEqual(regex.numberOfMatches(in: echo, range: NSRange(echo.startIndex..., in: echo)), 0)
+        // 完成码解析用前缀剥离（勿用 split("_")：切出空串会静默挂死——实机踩坑）
+        let match = "__mangodone7__0__"
+        let prefix = GuestConsole.markerPrefix(for: 7)
+        XCTAssertTrue(match.hasPrefix(prefix), "标记必须全小写：串口 tty 的 iuclc 会把输入转小写")
+        XCTAssertEqual(Int(match.dropFirst(prefix.count).dropLast(2)), 0)
+    }
+
+    func testExtractTrimeId() {
+        let sample = """
+          mId=com.android.inputmethod.latin/.LatinIME mSettingsActivityName=x
+        """
+        XCTAssertNil(GuestConsole.extractTrimeId(from: sample))
+        let withTrime = """
+            mId=com.osfans.trime/.ime.core.TrimeInputMethodService mSettingsActivityName=com.osfans.trime.ui.main.MainActivity mIsVrOnly=false
+        """
+        XCTAssertEqual(GuestConsole.extractTrimeId(from: withTrime),
+                       "com.osfans.trime/.ime.core.TrimeInputMethodService")
+    }
+
+    func testLooksLikeApkRejectsGarbage() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = dir.appendingPathComponent("fake.apk")
+        try Data("not an apk".utf8).write(to: fake)
+        XCTAssertFalse(VMProcessManager.looksLikeApk(at: fake))
+        try (Data([0x50, 0x4B, 0x03, 0x04]) + Data(repeating: 0, count: 1_000_001)).write(to: fake)
+        XCTAssertTrue(VMProcessManager.looksLikeApk(at: fake))
+    }
+}

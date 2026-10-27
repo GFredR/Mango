@@ -33,6 +33,10 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var isInstalling = false
     /// 安装器串口输出的清洗文本（画布实时显示，等价 MuMu 的安装进度界面）
     @Published private(set) var installLines: [String] = []
+    /// 竖屏模式（wm size 768x1024 逻辑分辨率覆盖；framebuffer 仍 1024x768，guest UI 竖排）
+    @Published private(set) var isPortrait = false
+    /// 中文输入法安装进行中
+    @Published private(set) var imeInstalling = false
 
     init() {
         // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
@@ -47,6 +51,8 @@ final class VMProcessManager: ObservableObject {
     private var process: Process?
     private let maxLogChunks = 400
     private var installerDriver: SerialInstallerDriver?
+    private var guestConsole: GuestConsole?
+    private var fileServer: LocalFileServer?
     private var lastConfig: DeviceConfig?
     private var lastISO: URL?
     /// 安装在飞标志：从启动安装到 QEMU 退出为止；用于区分「装完退出」与「装到一半被打断」
@@ -168,7 +174,8 @@ final class VMProcessManager: ObservableObject {
                                                      bootAssets: bootAssets,
                                                      adbHostPort: adbPort,
                                                      vncPort: vncPort,
-                                                     bootTarget: bootTarget)
+                                                     bootTarget: bootTarget,
+                                                     serialSocketPath: AppPaths.consoleSocketPath)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()
@@ -185,6 +192,11 @@ final class VMProcessManager: ObservableObject {
                 self.process = nil
                 self.installerDriver?.close_()
                 self.installerDriver = nil
+                self.guestConsole?.close()
+                self.guestConsole = nil
+                self.fileServer?.stop()
+                self.fileServer = nil
+                self.isPortrait = false
 
                 // 安装在飞：区分「装完选了 Reboot」与「装到一半被打断」
                 if self.installInFlight {
@@ -251,8 +263,173 @@ final class VMProcessManager: ObservableObject {
                 self?.appendLog("[安装] 安装完成，已选择重启（QEMU 即将退出）")
             }
             installerDriver = driver
-            driver.connect(path: AppPaths.installSocketPath)
+            driver.connect(path: AppPaths.consoleSocketPath)
+        } else {
+            // 正常模式：接 guest 命令通道（竖屏切换 / 输入法安装等都从这里走）
+            let console = GuestConsole()
+            guestConsole = console
+            console.connect(path: AppPaths.consoleSocketPath)
         }
+    }
+
+    // MARK: - guest 命令功能
+
+    /// 在 guest 里执行命令并记录日志（串行队列保证顺序）
+    private func runGuest(_ label: String,
+                          _ command: String,
+                          timeout: TimeInterval = 30,
+                          completion: ((Result<String, Error>) -> Void)? = nil) {
+        appendLog("[命令] " + label)
+        guestConsole?.run(command, timeout: timeout) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let out):
+                if !out.isEmpty { self.appendLog("[guest] " + out) }
+                completion?(result)
+            case .failure(let error):
+                self.appendLog("⚠️ [guest] \(label)：\(error.localizedDescription)")
+                completion?(result)
+            }
+        }
+    }
+
+    /// 竖屏/横屏切换：wm size 逻辑分辨率覆盖（实机验证：Chrome 立即竖排，网页游戏可玩）
+    func toggleOrientation() {
+        guard status == .running, guestConsole != nil else {
+            appendLog("⚠️ 虚拟机未运行，无法切换方向")
+            return
+        }
+        isPortrait.toggle()
+        let command = isPortrait ? "wm size 768x1024" : "wm size reset"
+        appendLog(isPortrait ? "[方向] 切换竖屏（768x1024）" : "[方向] 切换横屏")
+        runGuest(command, command, timeout: 15)
+    }
+
+    // MARK: - 中文输入法（Trime/同文，开源，GitHub Release 直供）
+
+    /// Trime release asset 的 API 端点（github.com 网页走不通，api asset 大文件通道实测可用）
+    private static let trimeAssetURL = URL(string:
+        "https://api.github.com/repos/osfans/trime/releases/assets/539561216")!
+
+    /// 下载中文输入法 → 本地 HTTP 服务 → guest wget（NAT 10.0.2.2）→ pm install → ime 启用。
+    /// 全流程已在实验环境端到端验证。
+    func installChineseIME() {
+        guard status == .running, guestConsole != nil else {
+            appendLog("⚠️ 虚拟机未运行，无法安装输入法")
+            return
+        }
+        guard !imeInstalling else { return }
+        imeInstalling = true
+
+        func finish(_ message: String) {
+            appendLog(message)
+            fileServer?.stop()
+            fileServer = nil
+            imeInstalling = false
+        }
+
+        // ① APK：有缓存直接用，没有就从 GitHub 下载
+        let apkURL = AppPaths.imeApkURL
+        if FileManager.default.fileExists(atPath: apkURL.path),
+           Self.looksLikeApk(at: apkURL) {
+            appendLog("[输入法] 使用缓存的 Trime APK")
+            serveAndInstall(apkURL: apkURL,
+                            onFinish: finish)
+        } else {
+            appendLog("[输入法] 正在下载 Trime（同文输入法，约 9MB，GitHub）…")
+            var request = URLRequest(url: Self.trimeAssetURL)
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 300
+            URLSession.shared.downloadTask(with: request) { [weak self] location, response, error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    guard let location, error == nil,
+                          (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        finish("⚠️ [输入法] APK 下载失败：\(error?.localizedDescription ?? "HTTP 异常")")
+                        return
+                    }
+                    do {
+                        try? FileManager.default.removeItem(at: apkURL)
+                        try FileManager.default.moveItem(at: location, to: apkURL)
+                    } catch {
+                        finish("⚠️ [输入法] APK 落盘失败：\(error.localizedDescription)")
+                        return
+                    }
+                    guard Self.looksLikeApk(at: apkURL) else {
+                        finish("⚠️ [输入法] 下载内容不是有效 APK")
+                        return
+                    }
+                    self.appendLog("[输入法] APK 下载完成，开始安装…")
+                    self.serveAndInstall(apkURL: apkURL, onFinish: finish)
+                }
+            }.resume()
+        }
+    }
+
+    /// ② 起本地 HTTP 服务 + guest 侧 wget/install/ime 全流程（命令串行链）
+    private func serveAndInstall(apkURL: URL,
+                                 onFinish: @escaping (String) -> Void) {
+        let server = LocalFileServer()
+        do {
+            try server.start(fileURL: apkURL)
+        } catch {
+            onFinish("⚠️ [输入法] 本地 HTTP 服务启动失败：\(error.localizedDescription)")
+            return
+        }
+        fileServer = server
+        appendLog("[输入法] 正在把 APK 传进 guest（NAT）…")
+        runGuest("wget 传输 APK",
+                 "cd /data/local/tmp && wget -q -O trime.apk http://10.0.2.2:\(server.port)/trime.apk && ls -la trime.apk",
+                 timeout: 120) { [weak self] result in
+            guard case .success = result else { return }
+            self?.appendLog("[输入法] 正在安装（pm install，约 10-30 秒）…")
+            self?.runGuest("pm install",
+                           "pm install -r /data/local/tmp/trime.apk",
+                           timeout: 120) { [weak self] result in
+                guard case .success = result else { return }
+                self?.pollAndSelectIME(retriesLeft: 10, onFinish: onFinish)
+            }
+        }
+    }
+
+    /// ③ 等 IMMS 注册完（实测安装后需要几秒才出现在 ime list -a），再启用+设为默认
+    private func pollAndSelectIME(retriesLeft: Int, onFinish: @escaping (String) -> Void) {
+        guard retriesLeft > 0 else {
+            onFinish("⚠️ [输入法] 安装后未能注册到系统（ime list 超时），可在 guest 设置里手动选择")
+            return
+        }
+        guestConsole?.run("ime list -a", timeout: 15) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure:
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.pollAndSelectIME(retriesLeft: retriesLeft - 1, onFinish: onFinish)
+                }
+            case .success(let out):
+                guard let imeID = GuestConsole.extractTrimeId(from: out) else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        self?.pollAndSelectIME(retriesLeft: retriesLeft - 1, onFinish: onFinish)
+                    }
+                    return
+                }
+                self.runGuest("启用输入法", "ime enable \(imeID)", timeout: 20) { [weak self] _ in
+                    self?.runGuest("设为默认输入法", "ime set \(imeID)", timeout: 20) { [weak self] _ in
+                        self?.imeInstalling = false
+                        onFinish("✅ [输入法] 中文输入法（Trime）已安装并启用——点击输入框即可切换使用")
+                    }
+                }
+            }
+        }
+    }
+
+    /// APK 有效性粗判：PK zip 魔数 + 体量合理
+    nonisolated static func looksLikeApk(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let magic = try? handle.read(upToCount: 2), magic == Data([0x50, 0x4B]) else { return false }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int else { return false }
+        return size > 1_000_000 && size < 100_000_000
     }
 
     /// 清洗安装器串口输出 → 画布行缓冲 + 里程碑日志

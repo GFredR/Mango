@@ -24,14 +24,19 @@ enum AppPaths {
         baseDirectory.appendingPathComponent("android.qcow2")
     }
 
-    /// 安装模式串口 socket 路径（SerialInstallerDriver 用）
-    static var installSocketPath: String {
-        baseDirectory.appendingPathComponent("install.sock").path
+    /// 串口 socket 路径（安装驱动 / guest 命令通道共用）
+    static var consoleSocketPath: String {
+        baseDirectory.appendingPathComponent("console.sock").path
     }
 
     static func ensureDirectories() {
         for dir in [baseDirectory, imagesDirectory, downloadsDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+    }
+
+    /// 中文输入法 APK 的缓存位置（首次使用时从 GitHub 下载）
+    static var imeApkURL: URL {
+        baseDirectory.appendingPathComponent("trime.apk")
     }
 }
