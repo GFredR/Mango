@@ -57,7 +57,41 @@ final class QEMUCommandBuilderTests: XCTestCase {
                                                      installISO: iso)
         XCTAssertTrue(args.contains("ide-cd,drive=cd0"))
         XCTAssertFalse(args.contains { $0.contains("scsi") }, "q35 上不得再出现 SCSI 设备")
-        XCTAssertTrue(args.contains("order=d"), "ISO 引导必须先从光驱启动")
+    }
+
+    func testBootAssetsEnableDirectKernelBoot() {
+        // 直启绕过 ISO GRUB 默认条目（virtio-gpu DRM 路径在部分 QEMU 上 SF 崩溃黑屏）
+        let iso = URL(fileURLWithPath: "/tmp/android-x86.iso")
+        let assets = ISOBootAssets.Assets(
+            kernel: URL(fileURLWithPath: "/tmp/boot-assets/kernel"),
+            initrd: URL(fileURLWithPath: "/tmp/boot-assets/initrd.img")
+        )
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: disk,
+                                                     installISO: iso,
+                                                     bootAssets: assets)
+        XCTAssertTrue(args.contains("-kernel"))
+        XCTAssertTrue(args.contains("/tmp/boot-assets/kernel"))
+        XCTAssertTrue(args.contains("-initrd"))
+        XCTAssertTrue(args.contains("/tmp/boot-assets/initrd.img"))
+        guard let appendIndex = args.firstIndex(of: "-append") else {
+            return XCTFail("直启必须带 -append")
+        }
+        let cmdline = args[args.index(after: appendIndex)]
+        XCTAssertTrue(cmdline.contains("nomodeset"), "必须软件渲染（virtio DRM 路径 gralloc-gbm 起不来）")
+        XCTAssertTrue(cmdline.contains("SETUPWIZARD=0"), "跳过设置向导")
+        XCTAssertTrue(cmdline.contains("SRC=/"))
+        XCTAssertFalse(args.contains("order=d"), "直启时不再需要光驱引导")
+    }
+
+    func testFallbackToGrubBootWhenNoAssets() {
+        let iso = URL(fileURLWithPath: "/tmp/android-x86.iso")
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: disk,
+                                                     installISO: iso,
+                                                     bootAssets: nil)
+        XCTAssertTrue(args.contains("order=d"), "无直启资产时回退光驱 GRUB 引导")
+        XCTAssertFalse(args.contains("-kernel"))
     }
 
     func testUSBDevicesHaveExplicitXHCIController() {

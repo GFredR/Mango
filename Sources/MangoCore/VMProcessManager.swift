@@ -61,9 +61,22 @@ final class VMProcessManager: ObservableObject {
                                            memoryGB: config.memoryGB,
                                            graphicsBackend: effectiveBackend)
 
+        // 从 ISO 抽取 kernel/initrd 直启（绕过 GRUB 默认条目的黑屏坑）
+        var bootAssets: ISOBootAssets.Assets?
+        if let iso = isoURL {
+            do {
+                let directory = ISOBootAssets.assetsDirectory(for: iso, base: AppPaths.baseDirectory)
+                bootAssets = try ISOBootAssets.extract(from: iso, into: directory)
+                appendLog("[引导] 已抽取内核直启（软件渲染 + 跳过设置向导）")
+            } catch {
+                appendLog("⚠️ 内核抽取失败，回退 GRUB 引导：\(error.localizedDescription)")
+            }
+        }
+
         let args = QEMUCommandBuilder.buildArguments(config: effectiveConfig,
                                                      diskImage: diskImage,
-                                                     installISO: isoURL)
+                                                     installISO: isoURL,
+                                                     bootAssets: bootAssets)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()

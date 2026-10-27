@@ -12,7 +12,8 @@ public enum QEMUCommandBuilder {
 
     public static func buildArguments(config: DeviceConfig,
                                       diskImage: URL?,
-                                      installISO: URL? = nil) -> [String] {
+                                      installISO: URL? = nil,
+                                      bootAssets: ISOBootAssets.Assets? = nil) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速
@@ -29,12 +30,19 @@ public enum QEMUCommandBuilder {
             args += ["-device", "virtio-blk-pci,drive=hd0"]
         }
 
-        // Android-x86 安装/Live ISO（可选；存在时优先从光驱引导）
-        // q35 自带 ICH9 AHCI(SATA) 控制器，光驱挂 ide 总线；
-        // scsi-cd 在 q35 上没有默认 SCSI 总线，会直接启动失败（实机踩过）
+        // Android-x86 安装/Live ISO：光驱仍然挂载（guest 经 SRC=/ 读取 system.sfs）
         if let iso = installISO {
             args += ["-drive", "if=none,id=cd0,format=raw,media=cdrom,file=\(iso.path)"]
             args += ["-device", "ide-cd,drive=cd0"]
+        }
+
+        // 直启内核（跳过 ISO GRUB；带 nomodeset/SETUPWIZARD=0，见 ISOBootAssets 注释）
+        if let assets = bootAssets {
+            args += ["-kernel", assets.kernel.path]
+            args += ["-initrd", assets.initrd.path]
+            args += ["-append", ISOBootAssets.kernelCommandLine]
+        } else if installISO != nil {
+            // 抽取失败时的兜底：仍从光驱 GRUB 引导（旧路径，仅 Live 控制台可用）
             args += ["-boot", "order=d"]
         }
 
