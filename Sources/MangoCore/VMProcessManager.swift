@@ -214,6 +214,10 @@ final class VMProcessManager: ObservableObject {
                 if proc.terminationStatus == 0 {
                     self.status = .idle
                     self.appendLog("[QEMU 正常退出]")
+                } else if self.status == .stopping {
+                    // 主动停止（可能 SIGKILL 收场）不算失败
+                    self.status = .idle
+                    self.appendLog("[已停止]")
                 } else {
                     self.status = .failed("QEMU 异常退出（码 \(proc.terminationStatus)），详见日志")
                 }
@@ -321,7 +325,9 @@ final class VMProcessManager: ObservableObject {
         return nil
     }
 
-    /// 优雅停止：SIGTERM，3 秒未退再 SIGKILL
+    /// 优雅停止：SIGTERM，3 秒未退再 SIGKILL。
+    /// ⚠️ SIGKILL 兜底必须钉死在「被停止的那个进程」上——曾经只判 self.process，
+    /// 用户停止后 3 秒内再点启动，兜底会把新 QEMU 杀掉（实机踩坑：SIGKILL 异常退出）。
     func stop() {
         guard let p = process else { return }
         status = .stopping
@@ -330,11 +336,12 @@ final class VMProcessManager: ObservableObject {
         installerDriver = nil
         appendLog("[发送 SIGTERM]")
         p.terminate()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self, weak p] in
             Task { @MainActor [weak self] in
-                guard let self, let p2 = self.process, p2.isRunning else { return }
+                guard let self, let p else { return }
+                guard self.process === p, p.isRunning else { return } // 只杀当初要停的那个
                 self.appendLog("[3 秒未退出，发送 SIGKILL]")
-                Darwin.kill(p2.processIdentifier, SIGKILL)
+                Darwin.kill(p.processIdentifier, SIGKILL)
             }
         }
     }

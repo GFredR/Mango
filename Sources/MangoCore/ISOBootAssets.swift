@@ -38,6 +38,10 @@ public enum ISOBootAssets {
             parts.append("nomodeset")
         }
         parts.append("SETUPWIZARD=0")
+        // ⚠️ Android-x86 的 init.sh 默认把 eth0 改名 wifi_eth 再建 virt_wifi 交给 WiFi 框架，
+        // 但 WiFi 路径 DHCP 从未跑通；而 AOSP 以太网框架只跟踪 eth\d 命名的接口。
+        // VIRT_WIFI=0 跳过改名 → eth0 被原生以太网框架接管 → DHCP/网络全通（实机验证）。
+        parts.append("VIRT_WIFI=0")
         return parts.joined(separator: " ")
     }
 
