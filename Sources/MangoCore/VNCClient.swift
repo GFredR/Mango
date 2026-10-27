@@ -32,6 +32,9 @@ final class VNCClient {
     private var framebuffer: [UInt8] = []
     private var rectsRemaining = 0
     private var currentRect: RFB.RectHeader?
+    /// 最近一帧缓存（client 队列写）。首帧可能跑赢视图挂载（onFrame 还是 nil），
+    /// 没有缓存 + 静止画面不重发 = 永远黑屏（实机踩坑）
+    private(set) var cachedFrame: CGImage?
 
     // MARK: - 生命周期
 
@@ -97,6 +100,7 @@ final class VNCClient {
         framebuffer = []
         rectsRemaining = 0
         currentRect = nil
+        cachedFrame = nil
     }
 
     private func fail(_ message: String) {
@@ -261,9 +265,26 @@ final class VNCClient {
 
     private func renderAndRequest() {
         if let image = Self.makeImage(from: framebuffer, width: width, height: height) {
+            cachedFrame = image
             DispatchQueue.main.async { [weak self] in self?.onFrame?(image) }
         }
         sendRaw(RFB.framebufferUpdateRequest(incremental: true, width: width, height: height))
+    }
+
+    /// 视图挂载较晚时调用：立即补投缓存帧，并强制服务器重发全帧。
+    /// 解决竞态：首帧先于 onFrame 挂载到达被丢弃，静止画面再也不来增量更新 → 黑屏。
+    func replayAndRefresh() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let frame = self.cachedFrame {
+                DispatchQueue.main.async { [weak self] in self?.onFrame?(frame) }
+            }
+            if self.phase == .updates, self.width > 0, self.height > 0 {
+                self.sendRaw(RFB.framebufferUpdateRequest(incremental: false,
+                                                          width: self.width,
+                                                          height: self.height))
+            }
+        }
     }
 
     /// BGRX 小端原始像素 → CGImage（纯函数，可单测）

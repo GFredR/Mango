@@ -38,6 +38,8 @@ final class VNCScreenView: NSView {
             self.guestSize = CGSize(width: width, height: height)
             self.window?.makeFirstResponder(self)
         }
+        // 首帧竞态兜底：缓存帧立即补投 + 强制服务器全帧重发
+        client.replayAndRefresh()
         // 保留 EmulatorView 已挂的 onError 日志钩子，不覆盖
         let previous = client.onError
         client.onError = { message in

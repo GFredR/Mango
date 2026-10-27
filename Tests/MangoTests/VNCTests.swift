@@ -182,3 +182,24 @@ extension VNCTests {
         XCTAssertTrue(client.buffer.isEmpty)
     }
 }
+
+// MARK: - 首帧竞态回归（2026-10-27 实机：首帧先于视图挂载被丢弃 → 静止画面永黑）
+
+extension VNCTests {
+    func testRenderedFrameIsCachedForLateViewAttach() {
+        let client = VNCClient()
+        var bytes: [UInt8] = Array("RFB 003.008\n".utf8) + [1, 1] + [0, 0, 0, 0] + makeServerInitBytes()
+        bytes += [0, 0, 0, 1]                              // FramebufferUpdate nrect=1
+        bytes += [0, 0, 0, 0, 0, 4, 0, 2] + [0, 0, 0, 0]   // 矩形头 Raw 4x2
+        let pixel: [UInt8] = [0x10, 0x20, 0x30, 0xFF]
+        for _ in 0..<(4 * 2) { bytes += pixel }
+        client.buffer = Data(bytes)
+
+        let exp = expectation(description: "onFrame")
+        client.onFrame = { _ in exp.fulfill() }
+        client.processBuffer()
+        wait(for: [exp], timeout: 2)
+
+        XCTAssertNotNil(client.cachedFrame, "帧必须缓存，供晚挂载的视图 replayAndRefresh 补投")
+    }
+}
