@@ -64,6 +64,12 @@ final class VMProcessManager: ObservableObject {
         guard let qemu = qemuBinaryPath else { throw VMError.qemuNotFound }
         guard process == nil else { throw VMError.alreadyRunning }
 
+        // 先清理上次遗留的孤儿 QEMU（带 -name mango 标记，只杀自己的）
+        let cleaned = OrphanCleaner.terminateLeftovers()
+        if !cleaned.isEmpty {
+            appendLog("[清理] 已结束遗留 QEMU：\(cleaned.map(String.init).joined(separator: ", "))")
+        }
+
         // virgl 需要 QEMU 构建带 egl-headless（MacPorts/部分构建没有）→ 自动回退软件渲染
         let effectiveBackend = Self.effectiveBackend(
             configured: config.graphicsBackend,

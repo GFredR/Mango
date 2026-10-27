@@ -103,3 +103,38 @@ final class BackendFallbackTests: XCTestCase {
         XCTAssertEqual(backend, .swiftShader)
     }
 }
+
+// MARK: - 孤儿清理（2026-10-27：孤儿占端口导致启动失败/画面劫持）
+
+final class OrphanCleanerTests: XCTestCase {
+    func testParseMangoPIDsFromPsOutput() {
+        let sample = """
+        1234 /opt/local/bin/qemu-system-x86_64 -accel hvf -name mango -machine q35
+         5678 /usr/bin/other-vm --run
+        9999 /opt/local/bin/qemu-system-x86_64 -accel hvf（别的虚拟机，无标记）
+        """
+        let pids = OrphanCleaner.parseMangoPIDs(from: sample)
+        XCTAssertEqual(pids, [1234], "只匹配带 -name mango 标记的 qemu")
+    }
+
+    func testParseExcludesGivenPIDs() {
+        let sample = "1234 /opt/local/bin/qemu-system-x86_64 -name mango"
+        let pids = OrphanCleaner.parseMangoPIDs(from: sample, excluding: [1234])
+        XCTAssertTrue(pids.isEmpty)
+    }
+
+    func testParseIgnoresMalformedLines() {
+        XCTAssertTrue(OrphanCleaner.parseMangoPIDs(from: "not-a-pid qemu").isEmpty)
+        XCTAssertTrue(OrphanCleaner.parseMangoPIDs(from: "").isEmpty)
+    }
+
+    func testCommandLineCarriesOrphanMarker() {
+        let args = QEMUCommandBuilder.buildArguments(
+            config: .default,
+            diskImage: URL(fileURLWithPath: "/tmp/a.qcow2"))
+        guard let nameIndex = args.firstIndex(of: "-name") else {
+            return XCTFail("必须带 -name 标记供孤儿清理识别")
+        }
+        XCTAssertEqual(args[args.index(after: nameIndex)], "mango")
+    }
+}

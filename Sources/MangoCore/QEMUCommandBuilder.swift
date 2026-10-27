@@ -18,8 +18,9 @@ public enum QEMUCommandBuilder {
                                       vncPort: UInt16 = 5901) -> [String] {
         var args: [String] = []
 
-        // macOS Hypervisor.framework 硬件加速
+        // macOS Hypervisor.framework 硬件加速；-name mango 是孤儿清理的识别标记
         args += ["-accel", "hvf"]
+        args += ["-name", "mango"]
         args += ["-machine", "q35"]
         args += ["-cpu", "host"]
 
