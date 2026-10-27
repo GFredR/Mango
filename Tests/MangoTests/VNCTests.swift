@@ -30,8 +30,7 @@ final class VNCTests: XCTestCase {
                        Data([5, 1, 0, 100, 0, 200]))
     }
 
-    func testKeyEventBytes() {
-        XCTAssertEqual(RFB.keyEvent(keysym: 0x61, down: true),
+    func testKeyEventBytes() {        XCTAssertEqual(RFB.keyEvent(keysym: 0x61, down: true),
                        Data([4, 1, 0, 0, 0, 0, 0, 0x61]))
         XCTAssertEqual(RFB.keyEvent(keysym: 0x61, down: false),
                        Data([4, 0, 0, 0, 0, 0, 0, 0x61]))
@@ -103,5 +102,41 @@ final class VNCTests: XCTestCase {
         XCTAssertNil(AspectFitMapper.guestCoordinates(point: CGPoint(x: 0, y: 0),
                                                       in: CGSize(width: 200, height: 200),
                                                       guest: CGSize(width: 100, height: 50)))
+    }
+}
+
+// MARK: - Data 索引陷阱回归（2026-10-27 实机崩溃：removeFirst 不重定基 → subdata 崩溃）
+
+extension VNCTests {
+    private func makeServerInitBytes() -> [UInt8] {
+        // ServerInit：宽4 高2 + 像素格式16 + 名字 QEMU
+        var bytes: [UInt8] = [0x00, 0x04, 0x00, 0x02]
+        bytes += [32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0] // 像素格式 16 字节
+        bytes += [0x00, 0x00, 0x00, 0x04] // 名字长度
+        bytes += Array("QEMU".utf8)
+        return bytes
+    }
+
+    func testProcessBufferAdvancesThroughHandshakeWithoutCrash() {
+        let client = VNCClient()
+        var bytes: [UInt8] = Array("RFB 003.008\n".utf8) // 版本 12 字节
+        bytes += [1, 1]                                   // securityTypes：1 个 None
+        bytes += [0, 0, 0, 0]                             // securityResult 成功
+        bytes += makeServerInitBytes()
+        client.buffer = Data(bytes)
+
+        client.processBuffer()
+
+        XCTAssertEqual(client.phase, .updates, "完整握手应推进到帧循环")
+        XCTAssertEqual(client.buffer.startIndex, 0, "消费后缓冲区必须重定基")
+        XCTAssertTrue(client.buffer.isEmpty, "ServerInit 应被完整消费")
+    }
+
+    func testConsumeRebasesBufferIndices() {
+        let client = VNCClient()
+        client.buffer = Data(repeating: 0, count: 12) + Data([0xAB, 0xCD])
+        client.consume(12)
+        XCTAssertEqual(client.buffer.startIndex, 0, "消费后 startIndex 必须归零")
+        XCTAssertEqual(Array(client.buffer), [0xAB, 0xCD])
     }
 }

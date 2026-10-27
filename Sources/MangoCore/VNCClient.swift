@@ -13,7 +13,10 @@ final class VNCClient {
 
     private let queue = DispatchQueue(label: "mango.vnc.client")
     private var connection: NWConnection?
-    private var buffer = Data()
+    /// 收包缓冲。⚠️ Data 的 removeFirst 不重定基（startIndex 保留原偏移），
+    /// 直接混用 subdata/下标的绝对索引会越界崩溃（实机踩坑）——
+    /// 所有消费必须走 consume()，消费后显式归零 startIndex。
+    var buffer = Data()
 
     /// QEMU 刚启动时 VNC 端口可能还没就绪，连接被拒要退避重试
     private var port: UInt16 = 0
@@ -21,8 +24,8 @@ final class VNCClient {
     private var active = false
     private static let retryIntervalNanos: UInt64 = 500_000_000
 
-    private enum Phase { case version, securityTypes, securityResult, serverInit, updates }
-    private var phase: Phase = .version
+    enum Phase { case version, securityTypes, securityResult, serverInit, updates }
+    var phase: Phase = .version
 
     private var width = 0
     private var height = 0
@@ -118,14 +121,22 @@ final class VNCClient {
         }
     }
 
-    private func processBuffer() {
+    /// 消费缓冲区前 n 字节并重定基（Data 切片索引陷阱的统一收口，可单测）
+    func consume(_ n: Int) {
+        buffer.removeFirst(n)
+        if buffer.startIndex != 0 {
+            buffer = Data(buffer)
+        }
+    }
+
+    func processBuffer() {
         while true {
             switch phase {
             case .version:
                 guard buffer.count >= 12 else { return }
                 let header = String(data: Data(buffer.prefix(12)), encoding: .ascii) ?? ""
                 guard header.hasPrefix("RFB 003.") else { return fail("非 RFB 协议服务") }
-                buffer.removeFirst(12)
+                consume(12)
                 sendRaw(Data(RFB.protocolVersionString.utf8))
                 phase = .securityTypes
 
@@ -133,20 +144,20 @@ final class VNCClient {
                 guard let count = buffer.first, count > 0, buffer.count >= 1 + Int(count) else { return }
                 let types = buffer.subdata(in: 1..<(1 + Int(count)))
                 guard types.contains(RFB.securityTypeNone) else { return fail("服务器不支持 None 认证") }
-                buffer.removeFirst(1 + Int(count))
+                consume(1 + Int(count))
                 sendRaw(Data([RFB.securityTypeNone]))
                 phase = .securityResult
 
             case .securityResult:
                 guard let result = RFB.readU32(buffer, at: 0) else { return }
                 guard result == 0 else { return fail("VNC 认证失败") }
-                buffer.removeFirst(4)
+                consume(4)
                 sendRaw(Data([1])) // ClientInit: shared = true
                 phase = .serverInit
 
             case .serverInit:
                 guard let (info, consumed) = RFB.parseServerInit(buffer, at: 0) else { return }
-                buffer.removeFirst(consumed)
+                consume(consumed)
                 guard info.width > 0, info.height > 0,
                       info.width <= 8192, info.height <= 8192 else {
                     return fail("非法分辨率 \(info.width)x\(info.height)")
@@ -187,7 +198,7 @@ final class VNCClient {
         switch type {
         case 0: // FramebufferUpdate
             guard buffer.count >= 4, let count = RFB.readU16(buffer, at: 2) else { return false }
-            buffer.removeFirst(4)
+            consume(4)
             rectsRemaining = Int(count)
             if rectsRemaining == 0 {
                 renderAndRequest()
@@ -197,16 +208,16 @@ final class VNCClient {
             guard buffer.count >= 6, let colours = RFB.readU16(buffer, at: 4) else { return false }
             let total = 6 + Int(colours) * 6
             guard buffer.count >= total else { return false }
-            buffer.removeFirst(total)
+            consume(total)
             return true
         case 2: // Bell
-            buffer.removeFirst(1)
+            consume(1)
             return true
         case 3: // ServerCutText
             guard buffer.count >= 8, let length = RFB.readU32(buffer, at: 4) else { return false }
             let total = 8 + Int(length)
             guard buffer.count >= total else { return false }
-            buffer.removeFirst(total)
+            consume(total)
             return true
         default:
             fail("未知消息类型 \(type)")
@@ -235,7 +246,7 @@ final class VNCClient {
                 }
             }
         }
-        buffer.removeFirst(bytesNeeded)
+        consume(bytesNeeded)
         return .done
     }
 
