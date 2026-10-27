@@ -13,7 +13,8 @@ public enum QEMUCommandBuilder {
     public static func buildArguments(config: DeviceConfig,
                                       diskImage: URL?,
                                       installISO: URL? = nil,
-                                      bootAssets: ISOBootAssets.Assets? = nil) -> [String] {
+                                      bootAssets: ISOBootAssets.Assets? = nil,
+                                      adbHostPort: UInt16 = 5555) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速
@@ -52,8 +53,8 @@ public enum QEMUCommandBuilder {
         args += ["-display", config.graphicsBackend == .virgl ? "egl-headless" : "none"]
         args += ["-vnc", "127.0.0.1:1"]
 
-        // 网络 + adb 端口转发（宿主 5555 → Guest 5555）
-        args += ["-netdev", "user,id=net0,hostfwd=tcp::5555-:5555"]
+        // 网络 + adb 端口转发（宿主动态分配端口 → Guest 5555）
+        args += ["-netdev", "user,id=net0,hostfwd=tcp::\(adbHostPort)-:5555"]
         args += ["-device", "virtio-net-pci,netdev=net0"]
 
         // 输入设备（部分 QEMU 构建 q35 无默认 USB 总线，必须显式给 XHCI 控制器）

@@ -24,6 +24,8 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var status: VMStatus = .idle
     @Published private(set) var logLines: [String] = []
     @Published private(set) var qemuBinaryPath: String?
+    /// 本次运行实际使用的 adb 宿主端口（动态分配，M4 安装器从这里连）
+    @Published private(set) var adbHostPort: UInt16 = 5555
 
     private var process: Process?
     private let maxLogChunks = 400
@@ -73,10 +75,21 @@ final class VMProcessManager: ObservableObject {
             }
         }
 
+        // adb 转发端口：从 5555 起找空闲端口（孤儿 QEMU 可能占着 5555，实机踩坑）
+        guard let adbPort = PortAllocator.firstFreePort(startingAt: 5555) else {
+            status = .failed("5555–5564 端口全部被占用，无法建立 adb 转发")
+            throw VMError.launchUnderlying(
+                NSError(domain: "Mango", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "adb 转发端口分配失败"])
+            )
+        }
+        adbHostPort = adbPort
+
         let args = QEMUCommandBuilder.buildArguments(config: effectiveConfig,
                                                      diskImage: diskImage,
                                                      installISO: isoURL,
-                                                     bootAssets: bootAssets)
+                                                     bootAssets: bootAssets,
+                                                     adbHostPort: adbPort)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()

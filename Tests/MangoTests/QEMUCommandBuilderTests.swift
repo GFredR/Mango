@@ -37,6 +37,14 @@ final class QEMUCommandBuilderTests: XCTestCase {
         XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp::5555-:5555") })
     }
 
+    func testAdbHostPortIsConfigurable() {
+        // 孤儿 QEMU 可能占着 5555，端口必须可动态分配（实机踩坑）
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: disk,
+                                                     adbHostPort: 5560)
+        XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp::5560-:5555") })
+    }
+
     func testOptionalISOIncludedOnlyWhenProvided() {
         let without = QEMUCommandBuilder.buildArguments(config: .default, diskImage: disk)
         XCTAssertFalse(without.contains { $0.contains("media=cdrom") })
