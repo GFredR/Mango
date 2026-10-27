@@ -18,6 +18,7 @@ struct EmulatorView: View {
     @State private var showLogs = false
     @State private var lastError: String?
     @State private var showingError = false
+    @State private var vncClient: VNCClient?
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -46,6 +47,21 @@ struct EmulatorView: View {
             images.reload()
             if selectedImageID == nil {
                 selectedImageID = images.images.first?.url
+            }
+        }
+        .onChange(of: vm.status) { _, newStatus in
+            switch newStatus {
+            case .running:
+                if vncClient == nil {
+                    let client = VNCClient()
+                    vncClient = client
+                    client.connect(port: QEMUCommandBuilder.vncPort)
+                }
+            case .idle, .failed:
+                vncClient?.disconnect()
+                vncClient = nil
+            default:
+                break
             }
         }
         .alert("虚拟机操作失败",
@@ -110,20 +126,26 @@ struct EmulatorView: View {
     private var canvas: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.black.opacity(0.85))
-            VStack(spacing: 10) {
-                Image(systemName: vm.status == .running ? "display" : "power")
-                    .font(.system(size: 36))
-                    .foregroundStyle(.secondary)
-                Text(canvasTitle)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                Text(canvasSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
+                .fill(Color.black.opacity(0.9))
+            if vm.status == .running, let client = vncClient {
+                VNCContainerView(client: client)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(8)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: vm.status == .running ? "display" : "power")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text(canvasTitle)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                    Text(canvasSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
             }
-            .padding(24)
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,7 +163,7 @@ struct EmulatorView: View {
 
     private var canvasSubtitle: String {
         if vm.status == .running {
-            return "系统画面在 QEMU 独立窗口中打开（cocoa display）。\nM3+ 将把画面内嵌到本画布并接入键位映射。"
+            return "画面经 VNC 实时内嵌（127.0.0.1:5901）。鼠标=触摸，键盘=实体按键。\n键位映射编辑器将在 M3.5 接入。"
         }
         return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"
     }

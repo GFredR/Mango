@@ -1,0 +1,263 @@
+import CoreGraphics
+import Foundation
+import Network
+
+/// 极简 RFB/VNC 客户端：None 认证 + Raw 编码，面向 localhost 内嵌画面。
+/// 网络 IO 与解析在自串行队列；回调统一回主线程。
+final class VNCClient {
+    /// 收到新帧（主线程）
+    var onFrame: ((CGImage) -> Void)?
+    /// 握手完成，知道分辨率（主线程）
+    var onReady: ((Int, Int) -> Void)?
+    var onError: ((String) -> Void)?
+
+    private let queue = DispatchQueue(label: "mango.vnc.client")
+    private var connection: NWConnection?
+    private var buffer = Data()
+
+    private enum Phase { case version, securityTypes, securityResult, serverInit, updates }
+    private var phase: Phase = .version
+
+    private var width = 0
+    private var height = 0
+    private var framebuffer: [UInt8] = []
+    private var rectsRemaining = 0
+    private var currentRect: RFB.RectHeader?
+
+    // MARK: - 生命周期
+
+    func connect(port: UInt16) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.resetState()
+            guard let endpointPort = NWEndpoint.Port(rawValue: port) else {
+                self.fail("非法 VNC 端口 \(port)")
+                return
+            }
+            let connection = NWConnection(host: NWEndpoint.Host("127.0.0.1"),
+                                          port: endpointPort,
+                                          using: NWParameters.tcp)
+            self.connection = connection
+            connection.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    self.receiveLoop()
+                case .failed(let error):
+                    self.fail("VNC 连接失败：\(error)")
+                default:
+                    break
+                }
+            }
+            connection.start(queue: self.queue)
+        }
+    }
+
+    func disconnect() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.connection?.cancel()
+            self.connection = nil
+            self.resetState()
+        }
+    }
+
+    private func resetState() {
+        buffer.removeAll()
+        phase = .version
+        width = 0
+        height = 0
+        framebuffer = []
+        rectsRemaining = 0
+        currentRect = nil
+    }
+
+    private func fail(_ message: String) {
+        connection?.cancel()
+        DispatchQueue.main.async { [weak self] in self?.onError?(message) }
+    }
+
+    // MARK: - 收包
+
+    private func receiveLoop() {
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.buffer.append(data)
+                self.processBuffer()
+            }
+            if error == nil && !isComplete {
+                self.receiveLoop()
+            } else {
+                self.fail("VNC 连接断开")
+            }
+        }
+    }
+
+    private func processBuffer() {
+        while true {
+            switch phase {
+            case .version:
+                guard buffer.count >= 12 else { return }
+                let header = String(data: Data(buffer.prefix(12)), encoding: .ascii) ?? ""
+                guard header.hasPrefix("RFB 003.") else { return fail("非 RFB 协议服务") }
+                buffer.removeFirst(12)
+                sendRaw(Data(RFB.protocolVersionString.utf8))
+                phase = .securityTypes
+
+            case .securityTypes:
+                guard let count = buffer.first, count > 0, buffer.count >= 1 + Int(count) else { return }
+                let types = buffer.subdata(in: 1..<(1 + Int(count)))
+                guard types.contains(RFB.securityTypeNone) else { return fail("服务器不支持 None 认证") }
+                buffer.removeFirst(1 + Int(count))
+                sendRaw(Data([RFB.securityTypeNone]))
+                phase = .securityResult
+
+            case .securityResult:
+                guard let result = RFB.readU32(buffer, at: 0) else { return }
+                guard result == 0 else { return fail("VNC 认证失败") }
+                buffer.removeFirst(4)
+                sendRaw(Data([1])) // ClientInit: shared = true
+                phase = .serverInit
+
+            case .serverInit:
+                guard let (info, consumed) = RFB.parseServerInit(buffer, at: 0) else { return }
+                buffer.removeFirst(consumed)
+                guard info.width > 0, info.height > 0,
+                      info.width <= 8192, info.height <= 8192 else {
+                    return fail("非法分辨率 \(info.width)x\(info.height)")
+                }
+                width = info.width
+                height = info.height
+                framebuffer = [UInt8](repeating: 0, count: width * height * 4)
+                sendRaw(RFB.clientSetPixelFormat())
+                sendRaw(RFB.clientSetEncodings())
+                sendRaw(RFB.framebufferUpdateRequest(incremental: false, width: width, height: height))
+                phase = .updates
+                let w = width
+                let h = height
+                DispatchQueue.main.async { [weak self] in self?.onReady?(w, h) }
+
+            case .updates:
+                guard processUpdateMessages() else { return }
+            }
+        }
+    }
+
+    /// true = 消化了一条完整消息，可继续循环；false = 数据不足或终止
+    private func processUpdateMessages() -> Bool {
+        if let header = currentRect {
+            switch consumeRectData(header) {
+            case .needMore:
+                return false
+            case .done:
+                currentRect = nil
+                rectsRemaining -= 1
+                if rectsRemaining == 0 {
+                    renderAndRequest()
+                }
+                return true
+            }
+        }
+        guard let type = buffer.first else { return false }
+        switch type {
+        case 0: // FramebufferUpdate
+            guard buffer.count >= 4, let count = RFB.readU16(buffer, at: 2) else { return false }
+            buffer.removeFirst(4)
+            rectsRemaining = Int(count)
+            if rectsRemaining == 0 {
+                renderAndRequest()
+            }
+            return true
+        case 1: // SetColorMapEntries（我们请求 trueColor，理论上不会来；按规范跳过）
+            guard buffer.count >= 6, let colours = RFB.readU16(buffer, at: 4) else { return false }
+            let total = 6 + Int(colours) * 6
+            guard buffer.count >= total else { return false }
+            buffer.removeFirst(total)
+            return true
+        case 2: // Bell
+            buffer.removeFirst(1)
+            return true
+        case 3: // ServerCutText
+            guard buffer.count >= 8, let length = RFB.readU32(buffer, at: 4) else { return false }
+            let total = 8 + Int(length)
+            guard buffer.count >= total else { return false }
+            buffer.removeFirst(total)
+            return true
+        default:
+            fail("未知消息类型 \(type)")
+            return false
+        }
+    }
+
+    private enum RectResult { case needMore, done }
+
+    private func consumeRectData(_ header: RFB.RectHeader) -> RectResult {
+        guard header.encoding == 0 else {
+            fail("收到非 Raw 编码（\(header.encoding)），本客户端仅支持 Raw")
+            return .needMore
+        }
+        let bytesNeeded = header.w * header.h * 4
+        guard buffer.count >= bytesNeeded else { return .needMore }
+        let source = buffer
+        source.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            framebuffer.withUnsafeMutableBytes { destination in
+                guard let destinationBase = destination.baseAddress else { return }
+                for row in 0..<header.h {
+                    let destinationOffset = ((header.y + row) * width + header.x) * 4
+                    let sourceOffset = row * header.w * 4
+                    memcpy(destinationBase + destinationOffset, base + sourceOffset, header.w * 4)
+                }
+            }
+        }
+        buffer.removeFirst(bytesNeeded)
+        return .done
+    }
+
+    private func renderAndRequest() {
+        if let image = Self.makeImage(from: framebuffer, width: width, height: height) {
+            DispatchQueue.main.async { [weak self] in self?.onFrame?(image) }
+        }
+        sendRaw(RFB.framebufferUpdateRequest(incremental: true, width: width, height: height))
+    }
+
+    /// BGRX 小端原始像素 → CGImage（纯函数，可单测）
+    nonisolated static func makeImage(from pixels: [UInt8], width: Int, height: Int) -> CGImage? {
+        guard width > 0, height > 0, pixels.count >= width * height * 4 else { return nil }
+        return pixels.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> CGImage? in
+            guard let base = raw.baseAddress else { return nil }
+            guard let context = CGContext(data: UnsafeMutableRawPointer(mutating: base),
+                                          width: width,
+                                          height: height,
+                                          bitsPerComponent: 8,
+                                          bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                                              | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+            return context.makeImage()
+        }
+    }
+
+    // MARK: - 发包
+
+    private func sendRaw(_ data: Data) {
+        connection?.send(content: data, completion: .contentProcessed { _ in })
+    }
+
+    func sendPointer(x: Int, y: Int, buttonMask: UInt8) {
+        queue.async { [weak self] in
+            guard let self, self.phase == .updates, self.width > 0, self.height > 0 else { return }
+            let clampedX = max(0, min(self.width - 1, x))
+            let clampedY = max(0, min(self.height - 1, y))
+            self.sendRaw(RFB.pointerEvent(x: clampedX, y: clampedY, buttonMask: buttonMask))
+        }
+    }
+
+    func sendKey(keysym: UInt32, down: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.phase == .updates else { return }
+            self.sendRaw(RFB.keyEvent(keysym: keysym, down: down))
+        }
+    }
+}

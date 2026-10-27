@@ -81,3 +81,22 @@ final class VNCArgsTests: XCTestCase {
         XCTAssertEqual(QEMUCommandBuilder.vncPort, 5901)
     }
 }
+
+final class BackendFallbackTests: XCTestCase {
+    func testVirglKeptWhenEGLHeadlessAvailable() {
+        let output = "none\ncocoa\negl-headless\ndbus"
+        let backend = VMProcessManager.effectiveBackend(configured: .virgl, displayHelp: output)
+        XCTAssertEqual(backend, .virgl)
+    }
+
+    func testVirglFallsBackWithoutEGLHeadless() {
+        let output = "none\ncocoa"
+        let backend = VMProcessManager.effectiveBackend(configured: .virgl, displayHelp: output)
+        XCTAssertEqual(backend, .swiftShader)
+    }
+
+    func testSwiftShaderPassesThroughRegardless() {
+        let backend = VMProcessManager.effectiveBackend(configured: .swiftShader, displayHelp: "")
+        XCTAssertEqual(backend, .swiftShader)
+    }
+}

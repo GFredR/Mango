@@ -49,7 +49,19 @@ final class VMProcessManager: ObservableObject {
         guard let qemu = qemuBinaryPath else { throw VMError.qemuNotFound }
         guard process == nil else { throw VMError.alreadyRunning }
 
-        let args = QEMUCommandBuilder.buildArguments(config: config,
+        // virgl 需要 QEMU 构建带 egl-headless（MacPorts/部分构建没有）→ 自动回退软件渲染
+        let effectiveBackend = Self.effectiveBackend(
+            configured: config.graphicsBackend,
+            displayHelp: Self.displayHelpOutput(qemuPath: qemu)
+        )
+        if effectiveBackend != config.graphicsBackend {
+            appendLog("⚠️ 本机 QEMU 不支持 virgl（缺 egl-headless），已自动回退软件渲染")
+        }
+        let effectiveConfig = DeviceConfig(cpuCores: config.cpuCores,
+                                           memoryGB: config.memoryGB,
+                                           graphicsBackend: effectiveBackend)
+
+        let args = QEMUCommandBuilder.buildArguments(config: effectiveConfig,
                                                      diskImage: diskImage,
                                                      installISO: isoURL)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
@@ -101,6 +113,34 @@ final class VMProcessManager: ObservableObject {
                 Darwin.kill(p2.processIdentifier, SIGKILL)
             }
         }
+    }
+
+    // MARK: - 后端能力探测
+
+    /// 纯函数：根据 -display help 输出决定实际后端（可单测）
+    nonisolated static func effectiveBackend(configured: DeviceConfig.GraphicsBackend,
+                                             displayHelp: String) -> DeviceConfig.GraphicsBackend {
+        guard configured == .virgl else { return configured }
+        return displayHelp.contains("egl-headless") ? .virgl : .swiftShader
+    }
+
+    /// 跑一次 qemu -display help 拿后端列表（快速、无副作用）
+    static func displayHelpOutput(qemuPath: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: qemuPath)
+        p.arguments = ["-display", "help"]
+        p.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        do {
+            try p.run()
+        } catch {
+            return ""
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func pipe(_ handle: FileHandle) {
