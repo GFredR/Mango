@@ -49,6 +49,31 @@ final class QEMUCommandBuilderTests: XCTestCase {
         XCTAssertTrue(with.contains { $0.contains(iso.path) })
     }
 
+    func testISOCDDeviceAttachesToIdeBusOnQ35() {
+        // q35 无默认 SCSI 总线，scsi-cd 会导致 QEMU 直接退出（实机踩坑）
+        let iso = URL(fileURLWithPath: "/tmp/android-x86.iso")
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: disk,
+                                                     installISO: iso)
+        XCTAssertTrue(args.contains("ide-cd,drive=cd0"))
+        XCTAssertFalse(args.contains { $0.contains("scsi") }, "q35 上不得再出现 SCSI 设备")
+        XCTAssertTrue(args.contains("order=d"), "ISO 引导必须先从光驱启动")
+    }
+
+    func testUSBDevicesHaveExplicitXHCIController() {
+        // MacPorts QEMU 11 的 q35 无默认 USB 总线，usb-kbd/usb-tablet 会启动失败（实机踩坑）
+        let args = QEMUCommandBuilder.buildArguments(config: .default, diskImage: disk)
+        XCTAssertTrue(args.contains("qemu-xhci,id=xhci"))
+        let xhciIndex = args.firstIndex(of: "qemu-xhci,id=xhci")
+        let kbdIndex = args.firstIndex(of: "usb-kbd")
+        let tabletIndex = args.firstIndex(of: "usb-tablet")
+        XCTAssertNotNil(xhciIndex)
+        XCTAssertNotNil(kbdIndex)
+        XCTAssertNotNil(tabletIndex)
+        XCTAssertLessThan(xhciIndex!, kbdIndex!, "XHCI 控制器必须先于 USB 设备")
+        XCTAssertLessThan(xhciIndex!, tabletIndex!, "XHCI 控制器必须先于 USB 设备")
+    }
+
     func testMappingProfileCodableRoundTrip() throws {
         let profile = MappingProfile(
             name: "默认射击预设",

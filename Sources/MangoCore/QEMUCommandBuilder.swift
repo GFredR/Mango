@@ -30,9 +30,11 @@ public enum QEMUCommandBuilder {
         }
 
         // Android-x86 安装/Live ISO（可选；存在时优先从光驱引导）
+        // q35 自带 ICH9 AHCI(SATA) 控制器，光驱挂 ide 总线；
+        // scsi-cd 在 q35 上没有默认 SCSI 总线，会直接启动失败（实机踩过）
         if let iso = installISO {
             args += ["-drive", "if=none,id=cd0,format=raw,media=cdrom,file=\(iso.path)"]
-            args += ["-device", "scsi-cd,drive=cd0"]
+            args += ["-device", "ide-cd,drive=cd0"]
             args += ["-boot", "order=d"]
         }
 
@@ -46,7 +48,8 @@ public enum QEMUCommandBuilder {
         args += ["-netdev", "user,id=net0,hostfwd=tcp::5555-:5555"]
         args += ["-device", "virtio-net-pci,netdev=net0"]
 
-        // 输入设备
+        // 输入设备（部分 QEMU 构建 q35 无默认 USB 总线，必须显式给 XHCI 控制器）
+        args += ["-device", "qemu-xhci,id=xhci"]
         args += ["-device", "usb-kbd"]
         args += ["-device", "usb-tablet"]
 
