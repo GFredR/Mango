@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct EmulatorView: View {
     @StateObject private var vm = VMProcessManager()
     @StateObject private var images = ImageManager()
+    @StateObject private var fetcher = ImageFetcher()
 
     @AppStorage("device.cpuCores") private var cpuCores = 4
     @AppStorage("device.memoryGB") private var memoryGB = 4
@@ -62,6 +63,16 @@ struct EmulatorView: View {
                 vncClient = nil
             default:
                 break
+            }
+        }
+        .onChange(of: fetcher.state) { _, newState in
+            if newState == .finished {
+                images.reload()
+                if let url = images.images
+                    .first(where: { $0.name == ImageCatalog.androidX86_9_0_r2.name })?.url {
+                    selectedImageID = url
+                }
+                fetcher.reset()
             }
         }
         .alert("虚拟机操作失败",
@@ -134,24 +145,73 @@ struct EmulatorView: View {
                 VNCContainerView(client: client)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
+            } else if case .downloading(let fraction) = fetcher.state {
+                downloadPane(fraction: fraction)
+            } else if images.images.isEmpty {
+                bootstrapPane
             } else {
-                VStack(spacing: 10) {
-                    Image(systemName: vm.status == .running ? "display" : "power")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.secondary)
-                    Text(canvasTitle)
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Text(canvasSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(24)
+                idlePane
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 开箱即用：没有任何镜像时给一键获取入口
+    private var bootstrapPane: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "power")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+            Text("虚拟机未启动")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Button {
+                fetcher.fetch(ImageCatalog.androidX86_9_0_r2)
+            } label: {
+                Label("一键获取 Android-x86 镜像（约 921 MB）",
+                      systemImage: "arrow.down.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            Text("自动下载官方 Android-x86 9.0 正式版，下载完点「启动」即可。\n也可以点 + 导入本地 .iso / .img。")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
+    }
+
+    private func downloadPane(fraction: Double) -> some View {
+        VStack(spacing: 14) {
+            ProgressView(value: fraction)
+                .frame(maxWidth: 320)
+            Text("正在下载 Android-x86 镜像… \(Int(fraction * 100))%")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            Button("取消下载") {
+                fetcher.cancel()
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(24)
+    }
+
+    private var idlePane: some View {
+        VStack(spacing: 10) {
+            Image(systemName: vm.status == .running ? "display" : "power")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+            Text(canvasTitle)
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text(canvasSubtitle)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
     }
 
     private var canvasTitle: String {
