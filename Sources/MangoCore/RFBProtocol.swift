@@ -34,6 +34,8 @@ enum RFB {
     }
 
     /// SetPixelFormat：请求 32bpp BGRX 小端（与 framebuffer 字节布局一致）
+    /// 报文总长 20 字节 = type(1) + pad(3) + 像素格式(16)。
+    /// ⚠️ 多补任何字节都会让 QEMU 把后续字节当成下一条消息的开头，协议流整体错位、画面永远黑（实机踩坑）
     static func clientSetPixelFormat() -> Data {
         var d = Data([0, 0, 0, 0])          // type 0 + pad3
         d.append(contentsOf: [32])          // bitsPerPixel (U8)
@@ -44,8 +46,7 @@ enum RFB {
         d.append(u16BE(255))                // greenMax
         d.append(u16BE(255))                // blueMax
         d.append(contentsOf: [16, 8, 0])    // r/g/b shift
-        d.append(contentsOf: [0, 0, 0])     // format 尾部 pad3
-        d.append(contentsOf: [0, 0, 0])     // 消息尾部 pad3
+        d.append(contentsOf: [0, 0, 0])     // format 尾部 pad3（像素格式凑满 16 字节，到此报文结束）
         return d
     }
 

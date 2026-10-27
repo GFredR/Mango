@@ -3,11 +3,14 @@ import XCTest
 
 final class VNCTests: XCTestCase {
     func testClientSetPixelFormatIs20Bytes() {
+        // RFB 规范：type(1) + pad(3) + 像素格式(16) = 20 字节。
+        // 多 1 字节都会让 QEMU 把后续字节错位解析，画面永黑（实机踩坑）
         let data = RFB.clientSetPixelFormat()
-        XCTAssertEqual(data.count, 23, "type1+pad3+format16+pad3")
+        XCTAssertEqual(data.count, 20, "type1+pad3+format16，不得多补 pad")
         XCTAssertEqual(data.first, 0)
         XCTAssertEqual(data[data.startIndex + 4], 32)  // bitsPerPixel U8
         XCTAssertEqual(data[data.startIndex + 5], 24)  // depth U8
+        XCTAssertEqual(data[data.startIndex + 19], 0)  // 最后一字节是 format 尾 pad
     }
 
     func testClientSetEncodingsRequestsRawOnly() {
