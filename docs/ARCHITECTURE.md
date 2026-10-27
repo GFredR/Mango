@@ -3,8 +3,8 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.1 架构草案（已确认技术路线：QEMU + Android-x86）。
-> 范围边界：本环境无法启动真实虚拟机、无法实测游戏帧率，性能硬核部分必须由用户在自有 Mac 上迭代验证。
+> 文档状态：v0.2（2026-10-27 更新：M1–M3a 已交付可运行，补真实架构图/流程图/时序图与实测结论）。
+> 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
 
@@ -62,8 +62,8 @@ flowchart TD
 
 ### 2.3 图形与性能
 - **virtio-gpu + virgl**：QEMU 的 `virtio-gpu-gl` 设备配合 **virglrenderer**，把 Guest 的 OpenGL 调用转译到宿主机渲染，是手游帧率的关键。
-- **macOS 上的现实约束（重要风险）**：macOS 已弃用 OpenGL、主推 Metal。QEMU 的 virgl 在 macOS 宿主上需要 host 提供 EGL/OpenGL 后端，目前社区路径是 **virglrenderer + ANGLE(MoltenVK) 或系统 EGL**。这是本项目**最高风险、最需本机实测**的环节。备选降级：Android-x86 自带 SwiftShader 软渲染（能用但帧率低，仅兜底）。
-- 其他 virtio 加速设备：`virtio-blk`（磁盘 I/O）、`virtio-net`（网络）、`virtio-balloon`（内存）。
+- **macOS 上的现实约束（2026-10-27 实测确认）**：MacPorts 的 QEMU 构建不带 `egl-headless`，virgl 路线当前不可用；且 virtio-gpu 的 DRM 路径上 gralloc-gbm 分配器在 guest 内初始化失败（详见 pitfalls 05），SurfaceFlinger 会崩溃循环黑屏。**当前落地：内核参数 `nomodeset`，走 VESA fbdev + 软件 GL（SwiftShader/libGLES_android）**，稳定可显示但游戏帧率受限。后续解法：寻找带 egl-headless 的 QEMU 构建或自编译 virglrenderer，届时去掉 nomodeset 即可（QEMUCommandBuilder 已按后端自动选择）。
+- 其他 virtio 加速设备：`virtio-blk`（磁盘 I/O）、`virtio-net`（网络）。
 
 ### 2.4 输入与键位映射
 - **主机侧**：Swift 捕获键盘 / 鼠标 / 游戏手柄（Game Controller framework）事件。
@@ -110,14 +110,16 @@ flowchart TD
 
 ## 四、模块详细设计
 
-### 4.1 VM Engine（Core/VM）
+### 4.1 VM Engine（Core/VM）—— 已实现（M2/M3a）
 | 职责 | 实现要点 |
 |---|---|
-| 镜像管理 | 首次启动引导下载 Android-x86 镜像（torrent/官方直链），落盘到 `~/Library/Application Support/Mango/images/` |
-| 启动 QEMU | 拼装 argv：`-accel hvf -m <mem> -smp <cores> -device virtio-gpu-gl -device virtio-blk -device virtio-net -display cocoa -drive ...` |
-| 生命周期 | start / pause / resume / shutdown / snapshot；窗口关闭不等于杀进程，需显式停止 |
-| adb 通道 | 自动转发 `tcp:5555` 或 QEMU 内置 adb，供安装/输入桥接使用 |
-| 日志 | 重定向 QEMU stdio 到应用日志面板，便于本机排障 |
+| 镜像管理 | 一键获取：内置官方 SourceForge 直链下载（ImageFetcher，进度条 + 成功才落盘）；或 + 导入本地 .iso/.img；落盘 `~/Library/Application Support/Mango/images/` |
+| 引导方式 | **直启内核**：用 macOS 自带 tar 从 ISO 抽取 kernel/initrd（缓存于 boot-assets/），`-kernel/-initrd/-append` 带 `nomodeset SETUPWIZARD=0`；抽取失败回退 GRUB `-boot order=d`（ISOBootAssets） |
+| 启动 QEMU | 纯函数拼装 argv：`-accel hvf -machine q35 -cpu host -smp N -m NG` + ide-cd 光驱 + qemu-xhci + usb-kbd/tablet + virtio-vga + `-display none -vnc 127.0.0.1:1` |
+| 生命周期 | Process 拉起 + terminationHandler 感知退出（状态字段在 run 前就位防竞态）；SIGTERM 优雅停止、3 秒后 SIGKILL |
+| 画面 | 自研 RFB 客户端（NWConnection）连 127.0.0.1:5901，Raw 编码 + 增量更新，NSView 内嵌渲染，鼠标=触摸、键盘=按键 |
+| 日志 | QEMU stdout/stderr + VNC 事件汇入日志面板（用户可直接查看失败原因） |
+| adb 通道 | `-netdev user,...,hostfwd=tcp::5555-:5555` 已就位（M4 接安装器） |
 
 ### 4.2 Input Mapping（Core/Input）
 - **数据模型（纯值类型，可序列化）**：
@@ -233,6 +235,100 @@ Mango/
 
 ---
 
-## 十、下一步（确认后执行）
+## 十、真实架构与关键流程图（2026-10-27，与实现同步）
+
+### 11.1 系统架构图（当前实现）
+
+```mermaid
+flowchart TD
+    subgraph App[Mango.app SwiftUI 进程]
+        UI[主窗口 三区布局 模拟器/应用库/浏览器] --> EV[EmulatorView 状态栏 画布 控制条]
+        EV --> VM[VMProcessManager 进程与状态机]
+        EV --> IM[ImageManager 镜像目录]
+        EV --> IF[ImageFetcher 一键下载镜像]
+        EV --> VC[VNCClient RFB 客户端]
+        EV --> BA[ISOBootAssets 抽取 kernel initrd]
+        VC --> VV[VNCScreenView NSView 帧渲染 鼠标键盘事件]
+    end
+    VM -->|Process 拉起| Q[qemu-system-x86_64 子进程 MacPorts]
+    BA -->|kernel initrd append| Q
+    Q -->|VNC 127.0.0.1:5901 RFB| VC
+    VV -->|PointerEvent KeyEvent| Q
+    Q --> G[Android-x86 guest 内核 4.19]
+    G --> S[SurfaceFlinger 图形栈 软件渲染 nomodeset]
+    Q -->|hostfwd 5555| A4[adb 通道 M4 接入]
+```
+
+### 11.2 VM 启动流程图
+
+```mermaid
+flowchart TD
+    S0[用户点 启动] --> S1{QEMU 可用 且 有镜像}
+    S1 -->|否| S2[无镜像则弹导入面板 或提示安装 QEMU]
+    S1 -->|是| S3[探测后端能力 display help]
+    S3 --> S4{有 egl-headless}
+    S4 -->|是| S5[virgl 硬件加速]
+    S4 -->|否| S6[回退软件渲染 并记日志]
+    S5 --> S7[抽取 ISO 内 kernel initrd 已缓存则复用]
+    S6 --> S7
+    S7 --> S8[拼装 argv 纯函数]
+    S8 --> S9[process 赋值于 run 之前 防竞态]
+    S9 --> S10[run QEMU stderr 接入日志]
+    S10 --> S11[状态 运行中]
+    S11 --> S12[VNCClient 连 5901 失败自动重试 10 次]
+    S12 --> S13[RFB 握手 收帧 渲染进画布]
+    S10 -->|异常退出| S14[状态 失败 退出码与日志可见]
+```
+
+### 11.3 VNC 帧循环时序图
+
+```mermaid
+sequenceDiagram
+    participant V as EmulatorView
+    participant C as VNCClient
+    participant Q as QEMU VNC 服务
+    V->>C: connect(5901) 失败退避重试
+    C->>Q: TCP 连接
+    Q-->>C: RFB 003.008
+    C->>Q: 版本选定 + None 认证 + ClientInit
+    Q-->>C: ServerInit 宽高 像素格式
+    C->>Q: SetPixelFormat 20 字节 + SetEncodings Raw
+    C->>Q: FramebufferUpdateRequest 全量
+    loop 帧循环
+        Q-->>C: FramebufferUpdate 矩形列表 Raw 像素
+        C->>C: 按矩形 memcpy 进整帧缓冲 合成 CGImage
+        C-->>V: onFrame 渲染
+        C->>Q: FramebufferUpdateRequest 增量
+    end
+    V->>C: 用户鼠标/键盘
+    C->>Q: PointerEvent / KeyEvent
+```
+
+### 11.4 黑屏诊断流程（排查方法论）
+
+```mermaid
+flowchart TD
+    P0[启动后无画面] --> P1{QEMU 进程存在 且 5901 监听}
+    P1 -->|否| P2[状态机或参数问题 查日志面板]
+    P1 -->|是| P3[外部 RFB 探针抓帧]
+    P3 -->|画面正常 App 黑| P4[App VNC 客户端问题]
+    P3 -->|画面是控制台或黑| P5[串口进 guest]
+    P5 --> P6[getprop sys.boot_completed]
+    P6 -->|空| P7[getprop init.svc.surfaceflinger 看崩溃服务]
+    P7 --> P8[logcat -b crash -d 看崩溃栈]
+    P8 --> P9[按栈定位 HAL 或参数问题]
+```
+
+### 11.5 文档体系索引
+
+| 目录 | 性质 | 内容 |
+|---|---|---|
+| `docs/ARCHITECTURE.md` | 入库 · 项目文档 | 本文件：选型、架构、流程图、时序图、路线图 |
+| `docs/pitfalls/` | 不入库 · 踩坑记录 | 一坑一文档：现象/根因/解法/教训/相关代码（2026-10-27 已建 7 篇） |
+| `docs/tech/` | 不入库 · 技术讲解 | QEMU-HVF 原理、RFB-VNC 协议精讲、Android-x86 引导链、黑屏诊断工具箱（4 篇） |
+
+---
+
+## 十一、下一步（确认后执行）
 
 用户确认本文档方向后，进入 **M1：搭建 Xcode 工程脚手架**，建立可编译的 SwiftUI 空壳与模块目录，随后按 M2→M7 顺序逐项推进。每阶段交付以「可编译 + 该模块真实逻辑 + 双语文档同步 + 记忆日志」为完成标准（沿用用户既有工程纪律）。

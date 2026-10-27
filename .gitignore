@@ -3,3 +3,7 @@
 xcuserdata/
 *.xcuserstate
 DerivedData/
+
+# 个人学习产出不入库（踩坑记录 / 技术讲解）
+docs/pitfalls/
+docs/tech/
