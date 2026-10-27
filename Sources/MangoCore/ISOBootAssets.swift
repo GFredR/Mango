@@ -17,9 +17,17 @@ public enum ISOBootAssets {
         }
     }
 
-    /// 内核命令行：软件渲染（nomodeset）+ 跳过设置向导；SRC=/ 指向 ISO 根目录
-    public static let kernelCommandLine =
-        "root=/dev/ram0 androidboot.hardware=android_x86_64 SRC=/ nomodeset SETUPWIZARD=0"
+    /// 内核命令行：SETUPWIZARD=0 跳过设置向导；SRC=/ 指向 ISO 根目录。
+    /// nomodeset 仅软件渲染需要（VESA + SwiftShader 保命路径）；
+    /// virgl 硬件加速必须走 virtio-gpu DRM，加 nomodeset 会把 3D 加速一并禁掉。
+    public static func kernelCommandLine(softwareRendering: Bool) -> String {
+        var parts = ["root=/dev/ram0", "androidboot.hardware=android_x86_64", "SRC=/"]
+        if softwareRendering {
+            parts.append("nomodeset")
+        }
+        parts.append("SETUPWIZARD=0")
+        return parts.joined(separator: " ")
+    }
 
     public static func assetsDirectory(for iso: URL, base: URL) -> URL {
         let key = iso.lastPathComponent

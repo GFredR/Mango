@@ -86,10 +86,28 @@ final class QEMUCommandBuilderTests: XCTestCase {
             return XCTFail("直启必须带 -append")
         }
         let cmdline = args[args.index(after: appendIndex)]
-        XCTAssertTrue(cmdline.contains("nomodeset"), "必须软件渲染（virtio DRM 路径 gralloc-gbm 起不来）")
+        XCTAssertFalse(cmdline.contains("nomodeset"), "virgl 硬件加速必须走 DRM，不得禁用 KMS")
         XCTAssertTrue(cmdline.contains("SETUPWIZARD=0"), "跳过设置向导")
         XCTAssertTrue(cmdline.contains("SRC=/"))
         XCTAssertFalse(args.contains("order=d"), "直启时不再需要光驱引导")
+    }
+
+    func testSoftwareRenderingKeepsNomodeset() {
+        // 软渲染兜底路径必须 nomodeset（virtio DRM 上 gralloc-gbm 起不来，实机踩坑）
+        let iso = URL(fileURLWithPath: "/tmp/android-x86.iso")
+        let assets = ISOBootAssets.Assets(
+            kernel: URL(fileURLWithPath: "/tmp/boot-assets/kernel"),
+            initrd: URL(fileURLWithPath: "/tmp/boot-assets/initrd.img")
+        )
+        let config = DeviceConfig(cpuCores: 4, memoryGB: 4, graphicsBackend: .swiftShader)
+        let args = QEMUCommandBuilder.buildArguments(config: config,
+                                                     diskImage: disk,
+                                                     installISO: iso,
+                                                     bootAssets: assets)
+        guard let appendIndex = args.firstIndex(of: "-append") else {
+            return XCTFail("直启必须带 -append")
+        }
+        XCTAssertTrue(args[args.index(after: appendIndex)].contains("nomodeset"))
     }
 
     func testFallbackToGrubBootWhenNoAssets() {

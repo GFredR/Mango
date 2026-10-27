@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage("device.cpuCores") private var cpuCores = 4
-    @AppStorage("device.memoryGB") private var memoryGB = 4
+    @AppStorage("device.cpuCores") private var cpuCores = min(8, ProcessInfo.processInfo.activeProcessorCount)
+    @AppStorage("device.memoryGB") private var memoryGB = 8
     @AppStorage("device.graphicsBackend") private var graphicsBackend = DeviceConfig.GraphicsBackend.virgl
     @AppStorage("updater.autoCheck") private var autoCheckUpdates = true
     @AppStorage("vm.qemuPath") private var customQemuPath = ""
@@ -15,7 +15,7 @@ struct SettingsView: View {
                         in: 1...max(1, ProcessInfo.processInfo.activeProcessorCount))
                 Stepper("内存：\(memoryGB) GB",
                         value: $memoryGB,
-                        in: 2...8,
+                        in: 2...16,
                         step: 2)
                 Picker("图形后端", selection: $graphicsBackend) {
                     Text("virgl 硬件加速（优先）").tag(DeviceConfig.GraphicsBackend.virgl)

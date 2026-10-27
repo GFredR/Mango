@@ -9,8 +9,8 @@ struct EmulatorView: View {
     @StateObject private var images = ImageManager()
     @StateObject private var fetcher = ImageFetcher()
 
-    @AppStorage("device.cpuCores") private var cpuCores = 4
-    @AppStorage("device.memoryGB") private var memoryGB = 4
+    @AppStorage("device.cpuCores") private var cpuCores = min(8, ProcessInfo.processInfo.activeProcessorCount)
+    @AppStorage("device.memoryGB") private var memoryGB = 8
     @AppStorage("device.graphicsBackend") private var graphicsBackend = DeviceConfig.GraphicsBackend.virgl
 
     @State private var selectedImageID: URL?

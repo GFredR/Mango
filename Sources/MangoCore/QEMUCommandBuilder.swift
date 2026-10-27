@@ -39,11 +39,12 @@ public enum QEMUCommandBuilder {
             args += ["-device", "ide-cd,drive=cd0"]
         }
 
-        // 直启内核（跳过 ISO GRUB；带 nomodeset/SETUPWIZARD=0，见 ISOBootAssets 注释）
+        // 直启内核（跳过 ISO GRUB；命令行按后端决定，见 ISOBootAssets 注释）
         if let assets = bootAssets {
             args += ["-kernel", assets.kernel.path]
             args += ["-initrd", assets.initrd.path]
-            args += ["-append", ISOBootAssets.kernelCommandLine]
+            args += ["-append", ISOBootAssets.kernelCommandLine(
+                softwareRendering: config.graphicsBackend == .swiftShader)]
         } else if installISO != nil {
             // 抽取失败时的兜底：仍从光驱 GRUB 引导（旧路径，仅 Live 控制台可用）
             args += ["-boot", "order=d"]
