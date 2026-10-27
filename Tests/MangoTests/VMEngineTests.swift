@@ -78,7 +78,10 @@ final class VNCArgsTests: XCTestCase {
     }
 
     func testVNCPortMatchesDisplayNumber() {
-        XCTAssertEqual(QEMUCommandBuilder.vncPort, 5901)
+        let args = QEMUCommandBuilder.buildArguments(config: .default,
+                                                     diskImage: URL(fileURLWithPath: "/tmp/a.qcow2"),
+                                                     vncPort: 5903)
+        XCTAssertTrue(args.contains("127.0.0.1:3"), "VNC 显示号必须随端口推导")
     }
 }
 

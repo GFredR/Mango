@@ -59,7 +59,7 @@ struct EmulatorView: View {
                         vm?.log("[VNC] " + message)
                     }
                     vncClient = client
-                    client.connect(port: QEMUCommandBuilder.vncPort)
+                    client.connect(port: vm.vncHostPort)
                 }
             case .idle, .failed:
                 vncClient?.disconnect()
@@ -229,7 +229,7 @@ struct EmulatorView: View {
 
     private var canvasSubtitle: String {
         if vm.status == .running {
-            return "画面经 VNC 实时内嵌（127.0.0.1:5901）。鼠标=触摸，键盘=实体按键。\n键位映射编辑器将在 M3.5 接入。"
+            return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射编辑器将在 M3.5 接入。"
         }
         return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"
     }

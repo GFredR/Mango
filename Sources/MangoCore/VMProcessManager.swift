@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum VMError: LocalizedError {
@@ -26,6 +27,18 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var qemuBinaryPath: String?
     /// 本次运行实际使用的 adb 宿主端口（动态分配，M4 安装器从这里连）
     @Published private(set) var adbHostPort: UInt16 = 5555
+    /// 本次运行实际使用的 VNC 宿主端口（动态分配；孤儿 QEMU 可能占着 5901，实机踩坑）
+    @Published private(set) var vncHostPort: UInt16 = 5901
+
+    init() {
+        // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.stop()
+        }
+    }
 
     private var process: Process?
     private let maxLogChunks = 400
@@ -85,11 +98,22 @@ final class VMProcessManager: ObservableObject {
         }
         adbHostPort = adbPort
 
+        // VNC 端口同样动态分配（孤儿占着 5901 时，客户端连到的是旧画面——"闪了一下"之谜）
+        guard let vncPort = PortAllocator.firstFreePort(startingAt: 5901) else {
+            status = .failed("5901–5910 端口全部被占用，无法建立 VNC 画面")
+            throw VMError.launchUnderlying(
+                NSError(domain: "Mango", code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "VNC 端口分配失败"])
+            )
+        }
+        vncHostPort = vncPort
+
         let args = QEMUCommandBuilder.buildArguments(config: effectiveConfig,
                                                      diskImage: diskImage,
                                                      installISO: isoURL,
                                                      bootAssets: bootAssets,
-                                                     adbHostPort: adbPort)
+                                                     adbHostPort: adbPort,
+                                                     vncPort: vncPort)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()

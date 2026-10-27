@@ -14,7 +14,8 @@ public enum QEMUCommandBuilder {
                                       diskImage: URL?,
                                       installISO: URL? = nil,
                                       bootAssets: ISOBootAssets.Assets? = nil,
-                                      adbHostPort: UInt16 = 5555) -> [String] {
+                                      adbHostPort: UInt16 = 5555,
+                                      vncPort: UInt16 = 5901) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速
@@ -48,10 +49,10 @@ public enum QEMUCommandBuilder {
         }
 
         // 图形：virgl 硬件加速优先（egl-headless 提供 GL 渲染），软渲染兜底；
-        // 画面统一经 VNC（127.0.0.1:1，端口 5901）内嵌到应用画布
+        // 画面统一经 VNC 内嵌到应用画布（-vnc 的显示号 = 端口 - 5900）
         args += ["-device", config.graphicsBackend.qemuDevice]
         args += ["-display", config.graphicsBackend == .virgl ? "egl-headless" : "none"]
-        args += ["-vnc", "127.0.0.1:1"]
+        args += ["-vnc", "127.0.0.1:\(vncPort - 5900)"]
 
         // 网络 + adb 端口转发（宿主动态分配端口 → Guest 5555）
         args += ["-netdev", "user,id=net0,hostfwd=tcp::\(adbHostPort)-:5555"]
