@@ -4,15 +4,21 @@ import SwiftUI
 /// 把 VNC 画面内嵌进 SwiftUI 画布，并承接鼠标/键盘输入
 struct VNCContainerView: NSViewRepresentable {
     let client: VNCClient
+    /// 竖屏模式：guest 用 wm size 768x1024 做逻辑分辨率覆盖，
+    /// framebuffer 仍是 1024x768，信箱区外的左右杆区是 SurfaceFlinger
+    /// 永远不会重绘的死像素（残留横屏时代的旧画面）。客户端直接盖黑。
+    var isPortrait: Bool = false
 
     func makeNSView(context: Context) -> VNCScreenView {
         let view = VNCScreenView()
         view.attach(client: client)
+        view.isPortrait = isPortrait
         return view
     }
 
     func updateNSView(_ nsView: VNCScreenView, context: Context) {
         nsView.attachIfNeeded(client: client)
+        nsView.isPortrait = isPortrait
     }
 }
 
@@ -22,6 +28,10 @@ final class VNCScreenView: NSView {
         didSet { needsDisplay = true }
     }
     private var lastImage: CGImage? {
+        didSet { needsDisplay = true }
+    }
+    /// 竖屏模式下盖黑信箱区外的死像素（由 SwiftUI 侧传入）
+    var isPortrait: Bool = false {
         didSet { needsDisplay = true }
     }
 
@@ -63,6 +73,28 @@ final class VNCScreenView: NSView {
             in: bounds.size
         ) else { return }
         context.draw(image, in: fitted)
+        if isPortrait {
+            overlayPortraitDeadBars(context: context, fitted: fitted)
+        }
+    }
+
+    /// 竖屏时 framebuffer 信箱区外的左右杆区是死像素（SurfaceFlinger 只重绘
+    /// physicalFrame [224..800]，杆区残留切换前的横屏画面）。客户端盖黑。
+    /// 杆宽按 guest 像素推算：逻辑 768x1024 以高度撑满 fb（宽 768*0.75=576），
+    /// 左右各留 (1024-576)/2 = 224。
+    private func overlayPortraitDeadBars(context: CGContext, fitted: CGRect) {
+        let guestW = guestSize.width, guestH = guestSize.height
+        guard guestW > guestH else { return }  // 只在 guest 逻辑竖屏时成立
+        let contentWidth = guestH * 0.75
+        let inset = (guestW - contentWidth) / 2
+        guard inset > 1 else { return }
+        let scale = fitted.width / guestW
+        let barWidth = inset * scale
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: fitted.minX, y: fitted.minY,
+                            width: barWidth, height: fitted.height))
+        context.fill(CGRect(x: fitted.maxX - barWidth, y: fitted.minY,
+                            width: barWidth, height: fitted.height))
     }
 
     // MARK: 输入 → VNC（NSView 原点在左下，guest 原点在左上）

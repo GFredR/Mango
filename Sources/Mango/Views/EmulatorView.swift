@@ -176,7 +176,7 @@ struct EmulatorView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
             } else if vm.status == .running, let client = vncClient {
-                VNCContainerView(client: client)
+                VNCContainerView(client: client, isPortrait: vm.isPortrait)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
             } else if case .downloading(let fraction) = fetcher.state {
