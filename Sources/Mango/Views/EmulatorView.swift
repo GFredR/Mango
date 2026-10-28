@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 /// 模拟器页：状态栏 + 画布 + 日志 + 控制条。
 /// M2 阶段 QEMU 用 cocoa display 独立开窗；M3+ 把画面内嵌进画布。
 struct EmulatorView: View {
-    @StateObject private var vm = VMProcessManager()
+    /// 由 MainWindowView 持有并注入（@StateObject 在窗口级）：
+    /// 本视图随侧边栏切换销毁重建，VM 所有权不能挂在视图生命周期上。
+    @ObservedObject var vm: VMProcessManager
     @StateObject private var images = ImageManager()
     @StateObject private var fetcher = ImageFetcher()
 
@@ -48,21 +50,18 @@ struct EmulatorView: View {
             if selectedImageID == nil {
                 selectedImageID = images.images.first?.url
             }
+            // 切标签回来：视图重建但 VM 仍在运行 → 立即重连画面
+            // （onChange(of: vm.status) 只在状态变化时触发，重建后不会再来一次）
+            if case .running = vm.status, vncClient == nil {
+                reconnectVNC()
+            }
         }
         .onChange(of: vm.status) { _, newStatus in
             switch newStatus {
             case .running:
                 vm.log("[VNC] 状态=运行中，准备连接端口 \(vm.vncHostPort)")
                 if vncClient == nil {
-                    let client = VNCClient()
-                    client.onError = { [weak vm] message in
-                        vm?.log("[VNC] " + message)
-                    }
-                    client.debugLog = { [weak vm] message in
-                        vm?.log("[VNC] " + message)
-                    }
-                    vncClient = client
-                    client.connect(port: vm.vncHostPort)
+                    reconnectVNC()
                 }
             case .idle, .failed:
                 vncClient?.disconnect()
@@ -79,15 +78,7 @@ struct EmulatorView: View {
             if vncClient?.phase != .updates {
                 vm.log("[VNC] 8 秒未进入帧循环，强制重连")
                 vncClient?.disconnect()
-                let client = VNCClient()
-                client.onError = { [weak vm] message in
-                    vm?.log("[VNC] " + message)
-                }
-                client.debugLog = { [weak vm] message in
-                    vm?.log("[VNC] " + message)
-                }
-                vncClient = client
-                client.connect(port: vm.vncHostPort)
+                reconnectVNC()
             }
         }
         .onChange(of: fetcher.state) { _, newState in
@@ -106,6 +97,19 @@ struct EmulatorView: View {
         } message: {
             Text(lastError ?? "")
         }
+    }
+
+    /// 新建 VNC 客户端并连接（视图重建回来 / 状态转运行中 / 看门狗强制重连共用）
+    private func reconnectVNC() {
+        let client = VNCClient()
+        client.onError = { [weak vm] message in
+            vm?.log("[VNC] " + message)
+        }
+        client.debugLog = { [weak vm] message in
+            vm?.log("[VNC] " + message)
+        }
+        vncClient = client
+        client.connect(port: vm.vncHostPort)
     }
 
     // MARK: - 状态栏

@@ -31,6 +31,10 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 /// 三区主布局：左侧栏 / 中画布 / 底部轻控制条
 struct MainWindowView: View {
     @State private var selection: SidebarSection = .emulator
+    /// VM 管理器挂在窗口级：切侧边栏标签时 EmulatorView 销毁重建，
+    /// 但 QEMU 进程的所有权与运行状态绝不能跟着视图生命周期走
+    /// （否则切标签回来显示"未启动"，进程却成了无人认领的孤儿）。
+    @StateObject private var vm = VMProcessManager()
 
     var body: some View {
         NavigationSplitView {
@@ -51,7 +55,7 @@ struct MainWindowView: View {
     private var detailView: some View {
         switch selection {
         case .emulator:
-            EmulatorView()
+            EmulatorView(vm: vm)
         case .appLibrary:
             AppLibraryView()
         case .browser:
