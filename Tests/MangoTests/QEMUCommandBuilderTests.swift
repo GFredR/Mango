@@ -190,6 +190,8 @@ final class BootTargetTests: XCTestCase {
         XCTAssertTrue(cmdline.contains("SRC=/android-9.0-r2"), "从分区内的系统目录引导")
         XCTAssertTrue(cmdline.contains("nomodeset"), "当前 MacPorts QEMU 无 virgl，保持软渲染路径")
         XCTAssertFalse(cmdline.contains("AUTO_INSTALL"), "不得再触发安装")
+        // ⚠️ 常规引导必须把 guest shell 挂到串口——漏传时串口命令全部发进空管道（实机踩坑）
+        XCTAssertTrue(cmdline.contains("androidboot.console=ttyS0"), "guest shell 必须在串口上")
     }
 
     func testInstalledSrcPathParsing() {

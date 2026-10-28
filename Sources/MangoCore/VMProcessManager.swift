@@ -302,7 +302,17 @@ final class VMProcessManager: ObservableObject {
         isPortrait.toggle()
         let command = isPortrait ? "wm size 768x1024" : "wm size reset"
         appendLog(isPortrait ? "[方向] 切换竖屏（768x1024）" : "[方向] 切换横屏")
-        runGuest(command, command, timeout: 15)
+        runGuest(command, command, timeout: 15) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                self.isPortrait.toggle() // 失败回滚状态
+                self.appendLog("⚠️ [方向] 切换失败：\(error.localizedDescription)——guest 控制台可能尚未就绪，稍候再试")
+            case .success:
+                // 回读实际生效状态，用户可在日志确认
+                self.runGuest("回读分辨率", "wm size", timeout: 10)
+            }
+        }
     }
 
     // MARK: - 中文输入法（Trime/同文，开源，GitHub Release 直供）

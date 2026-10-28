@@ -23,13 +23,20 @@ public enum ISOBootAssets {
     /// virgl 硬件加速必须走 virtio-gpu DRM，加 nomodeset 会把 3D 加速一并禁掉。
     /// autoInstall：AUTO_INSTALL=force 走 Android-x86 安装器的全自动路径（零交互），
     ///   且必须带串口控制台（App 经串口在安装完成的对话框里选择 Reboot 退场）。
+    /// guestShellOnSerial：把 guest 的 console shell 挂到 ttyS0（App 的命令通道依赖它）。
+    ///   ⚠️ 持久化/常规引导必须传 true——曾经漏传，Android 的 console 服务把 shell 挂在
+    ///   VGA 上，串口命令全部发进空管道，竖屏/输入法等功能静默失效（实机踩坑）。
+    ///   只加 androidboot.console 不加 console= ：内核启动信息仍显示在 VGA 上。
     public static func kernelCommandLine(softwareRendering: Bool,
                                          src: String = "/",
                                          autoInstall: Bool = false,
-                                         serialConsole: Bool = false) -> String {
+                                         serialConsole: Bool = false,
+                                         guestShellOnSerial: Bool = false) -> String {
         var parts = ["root=/dev/ram0", "androidboot.hardware=android_x86_64", "SRC=\(src)"]
         if serialConsole {
             parts += ["console=ttyS0", "androidboot.console=ttyS0"]
+        } else if guestShellOnSerial {
+            parts.append("androidboot.console=ttyS0")
         }
         if autoInstall {
             parts.append("AUTO_INSTALL=force")

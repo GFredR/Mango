@@ -70,7 +70,8 @@ public enum QEMUCommandBuilder {
                 args += ["-initrd", assets.initrd.path]
                 args += ["-append", ISOBootAssets.kernelCommandLine(
                     softwareRendering: config.graphicsBackend == .swiftShader,
-                    src: srcPath)]
+                    src: srcPath,
+                    guestShellOnSerial: true)]
             } else {
                 // 无内核资产时从磁盘自身的 GRUB 引导（安装时装了 GRUB）
                 args += ["-boot", "order=c"]
@@ -80,7 +81,8 @@ public enum QEMUCommandBuilder {
                 args += ["-kernel", assets.kernel.path]
                 args += ["-initrd", assets.initrd.path]
                 args += ["-append", ISOBootAssets.kernelCommandLine(
-                    softwareRendering: config.graphicsBackend == .swiftShader)]
+                    softwareRendering: config.graphicsBackend == .swiftShader,
+                    guestShellOnSerial: true)]
             } else if installISO != nil {
                 args += ["-boot", "order=d"]
             }
