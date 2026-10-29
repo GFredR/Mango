@@ -46,6 +46,7 @@ final class VNCScreenView: NSView {
         client.onReady = { [weak self] width, height in
             guard let self else { return }
             self.guestSize = CGSize(width: width, height: height)
+            TouchTrace.log("视图就绪 guestSize=\(width)x\(height)")
             self.window?.makeFirstResponder(self)
         }
         // 首帧竞态兜底：缓存帧立即补投 + 强制服务器全帧重发
@@ -109,13 +110,24 @@ final class VNCScreenView: NSView {
     }
 
     private func sendPointer(event: NSEvent, buttonMask: UInt8) {
-        guard let guest = guestPoint(from: event) else { return }
+        guard let guest = guestPoint(from: event) else {
+            // 坐标映射失败（典型：guestSize 还没生效）→ 静默丢弃，必须留痕
+            TouchTrace.log("视图层丢弃：guestPoint 映射失败 bounds=\(bounds.size) guestSize=\(guestSize)")
+            return
+        }
         client?.sendPointer(x: guest.x, y: guest.y, buttonMask: buttonMask)
     }
 
-    override func mouseDown(with event: NSEvent) { sendPointer(event: event, buttonMask: 1) }
+    override func mouseDown(with event: NSEvent) { touchTraceRaw(event, "down"); sendPointer(event: event, buttonMask: 1) }
     override func mouseDragged(with event: NSEvent) { sendPointer(event: event, buttonMask: 1) }
-    override func mouseUp(with event: NSEvent) { sendPointer(event: event, buttonMask: 0) }
+    override func mouseUp(with event: NSEvent) { touchTraceRaw(event, "up"); sendPointer(event: event, buttonMask: 0) }
+
+    /// 视图层收到原始鼠标事件的留痕：与拦截器日志对照，
+    /// 若只有这行没有拦截器行 = 事件死在映射/发送段；这行都没有 = 事件没进视图
+    private func touchTraceRaw(_ event: NSEvent, _ name: String) {
+        let loc = convert(event.locationInWindow, from: nil)
+        TouchTrace.log("view raw \(name) window=\(loc) bounds=\(bounds.size) firstResponder=\(window?.firstResponder === self)")
+    }
     override func rightMouseDown(with event: NSEvent) { sendPointer(event: event, buttonMask: 4) }
     override func rightMouseUp(with event: NSEvent) { sendPointer(event: event, buttonMask: 0) }
     override func otherMouseDown(with event: NSEvent) { sendPointer(event: event, buttonMask: 2) }

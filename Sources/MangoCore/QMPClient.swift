@@ -55,6 +55,7 @@ final class QMPClient {
                 continue
             }
             lock.lock(); self.fd = fd; lock.unlock()
+            TouchTrace.log("QMP 已连接（fd=\(fd)）")
             Task { @MainActor [weak self] in
                 self?.isConnected = true
                 self?.onDebug?("[QMP] 已连接")
@@ -63,6 +64,7 @@ final class QMPClient {
             readLoop(fd)
             // readLoop 返回 = 连接断了：未停止则重连
             lock.lock(); self.fd = -1; lock.unlock()
+            TouchTrace.log("QMP 连接断开，重连中")
             Task { @MainActor [weak self] in
                 self?.isConnected = false
                 self?.onDebug?("[QMP] 连接断开，重连中…")
@@ -70,6 +72,7 @@ final class QMPClient {
             attempt = 0 // 断线重连同样给足 30 次
         }
         if !isStopped() {
+            TouchTrace.log("QMP 重试 30 次仍失败，放弃")
             Task { @MainActor [weak self] in
                 self?.onDebug?("[QMP] 重试 30 次仍失败，放弃（重启虚拟机可恢复）")
             }
@@ -116,6 +119,7 @@ final class QMPClient {
             if let text = String(bytes: buffer[0..<n], encoding: .utf8),
                text.contains("\"error\"") {
                 let errorText = text
+                TouchTrace.log("QEMU 错误应答：\(errorText.prefix(200))")
                 Task { @MainActor [weak self] in
                     self?.onDebug?("[QMP] 错误应答：\(errorText.prefix(200))")
                 }
@@ -151,11 +155,23 @@ final class QMPClient {
             let connected = fd >= 0
             let wasDown = self.isDown
             self.lock.unlock()
-            guard connected, fbWidth > 0, fbHeight > 0 else { return }
+            guard connected, fbWidth > 0, fbHeight > 0 else {
+                TouchTrace.log(connected
+                    ? "DROP：fb 尺寸非法 \(fbWidth)x\(fbHeight)"
+                    : "DROP：QMP 未连接（fd=\(fd)）")
+                return
+            }
             let ax = max(0, min(Self.absMax, x * Self.absMax / fbWidth))
             let ay = max(0, min(Self.absMax, y * Self.absMax / fbHeight))
             var events: [[String: Any]] = []
-            if down == true {
+            if down == true, wasDown {
+                // VNC 无法区分 mouseDown 与 mouseDragged（buttonMask 同为 1）：
+                // 已按住时再收到 mask=1 视为拖动，走移动事件，否则会重复 begin
+                // （trackingID++ + begin 刷屏）把第一次点击打断——实机踩坑
+                TouchTrace.log("down 归一为拖动 x=\(x) y=\(y)")
+                events.append(self.mtt("data", axis: "x", value: ax))
+                events.append(self.mtt("data", axis: "y", value: ay))
+            } else if down == true {
                 self.lock.lock()
                 self.trackingID += 1
                 self.isDown = true

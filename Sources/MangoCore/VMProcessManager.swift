@@ -90,6 +90,7 @@ final class VMProcessManager: ObservableObject {
         if !cleaned.isEmpty {
             appendLog("[清理] 已结束遗留 QEMU：\(cleaned.map(String.init).joined(separator: ", "))")
         }
+        TouchTrace.reset()
 
         // virgl 需要 QEMU 构建带 egl-headless（MacPorts/部分构建没有）→ 自动回退软件渲染
         let effectiveBackend = Self.effectiveBackend(
@@ -328,11 +329,35 @@ final class VMProcessManager: ObservableObject {
     /// 给 VNC 客户端安装 QMP 触摸拦截器（仅模板路径；真触摸屏设备不吃 VNC 指针事件）。
     /// buttonMask 语义：0 = 抬起，bit0 = 按下，其它 = 拖动（保持）。
     func installTouchInterceptor(on client: VNCClient) {
-        guard isBlissTemplate, let qmp = qmpClient else { return }
+        guard isBlissTemplate else {
+            appendLog("[触摸] 非模板路径，不装拦截器")
+            TouchTrace.log("安装失败：非模板路径")
+            return
+        }
+        guard let qmp = qmpClient else {
+            appendLog("⚠️ [触摸] qmpClient 为空，拦截器未安装")
+            TouchTrace.log("安装失败：qmpClient 为空")
+            return
+        }
+        appendLog("[触摸] 拦截器已安装（QMP fd 连接中）")
+        TouchTrace.log("拦截器已安装")
         client.pointerInterceptor = { [weak qmp, weak client] x, y, mask in
-            guard let qmp, let client else { return }
+            guard let qmp, let client else {
+                TouchTrace.log("拦截器失效：client/qmp 已释放")
+                return
+            }
             let size = client.framebufferSize
             let down: Bool? = mask == 0 ? false : (mask & 1 == 1 ? true : nil)
+            switch down {
+            case .some(let pressed):
+                // down/up 是低频关键事件，全记；mask=1 时区分不了按下与拖动，
+                // 是否重复 begin 由 QMPClient 按 wasDown 归一
+                TouchTrace.log("\(pressed ? "down" : "up") x=\(x) y=\(y) mask=\(mask) fb=\(Int(size.width))x\(Int(size.height))")
+            case .none:
+                if TouchTrace.shouldLogMove() {
+                    TouchTrace.log("move x=\(x) y=\(y) fb=\(Int(size.width))x\(Int(size.height))")
+                }
+            }
             qmp.pointerEvent(x: x, y: y, down: down,
                              fbWidth: Int(size.width), fbHeight: Int(size.height))
         }
