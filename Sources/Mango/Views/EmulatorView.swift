@@ -21,6 +21,8 @@ struct EmulatorView: View {
     @State private var lastError: String?
     @State private var showingError = false
     @State private var vncClient: VNCClient?
+    /// 模板盘是否解包就绪（就绪则状态栏显示"内置模板"徽标而非 ISO 选择器）
+    @State private var templateReady = false
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -47,6 +49,7 @@ struct EmulatorView: View {
         .onAppear {
             vm.refreshQemu()
             images.reload()
+            templateReady = BlissTemplate.isReady(unpackDirectory: AppPaths.templateUnpackDirectory)
             if selectedImageID == nil {
                 selectedImageID = images.images.first?.url
             }
@@ -57,6 +60,8 @@ struct EmulatorView: View {
             }
         }
         .onChange(of: vm.status) { _, newStatus in
+            // 模板解包发生在 start() 内，状态变化后重算徽标
+            templateReady = BlissTemplate.isReady(unpackDirectory: AppPaths.templateUnpackDirectory)
             switch newStatus {
             case .running:
                 vm.log("[VNC] 状态=运行中，准备连接端口 \(vm.vncHostPort)")
@@ -132,16 +137,25 @@ struct EmulatorView: View {
             }
             Spacer()
 
-            Picker("引导介质", selection: $selectedImageID) {
-                if images.images.isEmpty {
-                    Text("未选择镜像").tag(URL?.none)
+            if templateReady {
+                // 模板模式：启动固定走内置模板盘（MuMu 同款免安装），
+                // ISO 选择器在此无意义且误导（看起来像"默认选了第一个镜像"）
+                Label("内置模板 · 免安装", systemImage: "sparkles")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .help("已检测到预装模板盘，启动固定使用模板；导入的镜像仅作备用")
+            } else {
+                Picker("引导介质", selection: $selectedImageID) {
+                    if images.images.isEmpty {
+                        Text("未选择镜像").tag(URL?.none)
+                    }
+                    ForEach(images.images) { image in
+                        Text(image.name).tag(image.url as URL?)
+                    }
                 }
-                ForEach(images.images) { image in
-                    Text(image.name).tag(image.url as URL?)
-                }
+                .labelsHidden()
+                .frame(maxWidth: 300)
             }
-            .labelsHidden()
-            .frame(maxWidth: 300)
 
             Button {
                 pickImage()
