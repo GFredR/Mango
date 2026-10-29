@@ -39,4 +39,18 @@ enum AppPaths {
     static var imeApkURL: URL {
         baseDirectory.appendingPathComponent("trime.apk")
     }
+
+    // MARK: - Bliss 模板盘（免安装快速路径）
+
+    /// 模板分发档案的落盘位置（下载或手工放置）
+    static var templateArchiveURL: URL {
+        baseDirectory
+            .appendingPathComponent("templates", isDirectory: true)
+            .appendingPathComponent(BlissTemplate.archiveFileName)
+    }
+
+    /// 模板档案的解包目录（校验过的模板 qcow2 + kernel + initrd）
+    static var templateUnpackDirectory: URL {
+        baseDirectory.appendingPathComponent("templates/unpacked", isDirectory: true)
+    }
 }

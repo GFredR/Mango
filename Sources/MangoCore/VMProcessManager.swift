@@ -100,13 +100,47 @@ final class VMProcessManager: ObservableObject {
                                            memoryGB: config.memoryGB,
                                            graphicsBackend: effectiveBackend)
 
+        // ── 模板盘路径（Bliss 13，MuMu 同款免安装）：优先于 ISO 流程 ──
+        // 档案未解包则尝试解包（幂等：已解包直接复用，无重复校验开销）
+        var templateAssets: BlissTemplate.Assets?
+        do {
+            templateAssets = try BlissTemplate.unpack(
+                archiveURL: AppPaths.templateArchiveURL,
+                into: AppPaths.templateUnpackDirectory)
+            if templateAssets != nil {
+                appendLog("[模板] 检测到 Bliss 13 模板盘（预装系统+中文输入法），走免安装快速路径")
+            }
+        } catch BlissTemplate.TemplateError.archiveNotFound {
+            templateAssets = nil // 无模板档案：走经典 ISO 流程
+        } catch {
+            status = .failed("模板盘不可用：\(error.localizedDescription)")
+            throw VMError.launchUnderlying(
+                NSError(domain: "Mango", code: 4,
+                        userInfo: [NSLocalizedDescriptionKey: "模板盘校验失败"])
+            )
+        }
+
         // ── 持久化编排：磁盘不存在 → 全自动安装；存在 → 从磁盘引导（数据持久化）──
         let systemDisk = diskImage ?? AppPaths.systemDiskURL
-        let installing = !FileManager.default.fileExists(atPath: systemDisk.path)
         let bootTarget: QEMUCommandBuilder.BootTarget
         var effectiveISO = isoURL
+        var bootAssetsOverride: ISOBootAssets.Assets?
 
-        if installing {
+        if let template = templateAssets {
+            // 模板模式：工作盘缺失时从模板复制（数据与模板隔离；重置=删工作盘）
+            do {
+                try BlissTemplate.provisionWorkingDisk(templateDisk: template.templateDisk,
+                                                       workingDisk: systemDisk)
+            } catch {
+                status = .failed("工作盘准备失败：\(error.localizedDescription)")
+                throw VMError.launchUnderlying(error)
+            }
+            isInstalling = false
+            effectiveISO = nil
+            bootTarget = .blissPersistent(srcPath: template.manifest.srcPath)
+            bootAssetsOverride = ISOBootAssets.Assets(kernel: template.kernel, initrd: template.initrd)
+            appendLog("[引导] 从模板工作盘启动（数据持久化；工作盘=\(systemDisk.lastPathComponent)）")
+        } else if !FileManager.default.fileExists(atPath: systemDisk.path) {
             guard let iso = isoURL else {
                 status = .failed("首次启动需要 Android-x86 安装镜像（ISO）")
                 throw VMError.launchUnderlying(
@@ -131,8 +165,9 @@ final class VMProcessManager: ObservableObject {
         }
 
         // 从 ISO 抽取 kernel/initrd 直启（缓存于 boot-assets；已安装后可无 ISO 复用缓存）
-        var bootAssets: ISOBootAssets.Assets?
-        if let iso = effectiveISO {
+        // 模板路径的 bootAssets 优先（kernel/initrd 随模板档案分发，用户没有 ISO）
+        var bootAssets: ISOBootAssets.Assets? = bootAssetsOverride
+        if bootAssets == nil, let iso = effectiveISO {
             do {
                 let directory = ISOBootAssets.assetsDirectory(for: iso, base: AppPaths.baseDirectory)
                 bootAssets = try ISOBootAssets.extract(from: iso, into: directory)

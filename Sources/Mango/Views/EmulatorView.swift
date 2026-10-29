@@ -418,6 +418,20 @@ struct EmulatorView: View {
             vm.stop()
             return
         }
+        // 模板盘就绪 → 免安装直接启动（ISO 可选；VMProcessManager 内部模板优先）
+        if BlissTemplate.isReady(unpackDirectory: AppPaths.templateUnpackDirectory) {
+            do {
+                try vm.start(
+                    config: DeviceConfig(cpuCores: cpuCores,
+                                         memoryGB: memoryGB,
+                                         graphicsBackend: graphicsBackend),
+                    isoURL: selectedImage?.url
+                )
+            } catch {
+                showError(error.localizedDescription)
+            }
+            return
+        }
         // 没有引导介质时不报错，直接带用户走导入流程
         guard let image = selectedImage else {
             pickImage()

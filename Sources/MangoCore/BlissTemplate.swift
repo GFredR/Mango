@@ -54,6 +54,11 @@ public enum BlissTemplate {
     /// 分发档案的期望文件名（ImageFetcher 下载后存为此名）
     public static let archiveFileName = "mango-bliss13-v1.tar"
 
+    /// 模板是否已解包就绪（免安装启动路径的门槛；轻量检查，不碰档案）
+    public static func isReady(unpackDirectory: URL) -> Bool {
+        (try? loadAssets(from: unpackDirectory)) != nil
+    }
+
     /// 从 tar 档案解包并校验 sha256。已解包且校验过则幂等返回。
     /// - Parameters:
     ///   - archiveURL: 分发 tar 路径
