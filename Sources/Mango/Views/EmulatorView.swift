@@ -16,7 +16,6 @@ struct EmulatorView: View {
     @AppStorage("device.graphicsBackend") private var graphicsBackend = DeviceConfig.GraphicsBackend.virgl
 
     @State private var selectedImageID: URL?
-    @State private var isMappingEditing = false
     @State private var showLogs = false
     @State private var lastError: String?
     @State private var showingError = false
@@ -25,6 +24,11 @@ struct EmulatorView: View {
     @State private var templateReady = false
     /// 窗口是否处于 macOS 全屏（全屏时画面拉伸铺满去黑边）
     @State private var isFullScreen = false
+    /// M3 键位映射：档案仓库 / 编辑器开关 / 待取点绑定下标
+    @StateObject private var mappingStore = MappingStore()
+    @State private var isMappingEditing = false
+    /// 待取点的绑定下标（非 nil = 画布处于取点模式）
+    @State private var pendingPickIndex: Int?
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -205,8 +209,7 @@ struct EmulatorView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
             } else if vm.status == .running, let client = vncClient {
-                VNCContainerView(client: client, isPortrait: vm.isPortrait,
-                                 stretchToFill: isFullScreen)
+                canvasContent(client: client)
                     .clipShape(RoundedRectangle(cornerRadius: isFullScreen ? 0 : 12, style: .continuous))
                     .padding(isFullScreen ? 0 : 8)
             } else if case .downloading(let fraction) = fetcher.state {
@@ -219,6 +222,90 @@ struct EmulatorView: View {
         }
         .padding(isFullScreen ? 0 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 画布内容：VNC 画面 + 键位映射取点横幅 + 绑定点可视化
+    @ViewBuilder
+    private func canvasContent(client: VNCClient) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                VNCContainerView(client: client,
+                                 isPortrait: vm.isPortrait,
+                                 stretchToFill: isFullScreen,
+                                 externalKeyDown: handleKeyDown,
+                                 onGuestTap: handleGuestTap)
+
+                // 取点模式横幅
+                if pendingPickIndex != nil {
+                    VStack {
+                        Text("点击画布选择目标位置 · Esc 取消")
+                            .font(.callout)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.top, 12)
+                        Spacer()
+                    }
+                }
+
+                // 映射编辑时可视化绑定 tap 点
+                if isMappingEditing, let id = mappingStore.activeProfileID,
+                   let profile = mappingStore.profiles.first(where: { $0.id == id }) {
+                    ForEach(profile.bindings.indices, id: \.self) { idx in
+                        if case .tap(let x, let y) = profile.bindings[idx].target,
+                           case .keyCode(let code) = profile.bindings[idx].source {
+                            VStack(spacing: 2) {
+                                Text(KeyNames.label(for: code))
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.orange.opacity(0.9), in: Capsule())
+                                Circle()
+                                    .stroke(.orange, lineWidth: 2)
+                                    .frame(width: 26, height: 26)
+                            }
+                            .position(x: geo.size.width * CGFloat(x),
+                                      y: geo.size.height * CGFloat(y))
+                            .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $isMappingEditing) {
+            MappingEditorView(store: mappingStore) { bindingIndex in
+                pendingPickIndex = bindingIndex
+                isMappingEditing = false // 关编辑器，进画布取点
+            }
+        }
+    }
+
+    /// 键位映射拦截：命中激活档案绑定 → QMP 注入 tap；取点模式下 Esc = 取消
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        if pendingPickIndex != nil {
+            if event.keyCode == 53 { pendingPickIndex = nil }
+            return true
+        }
+        guard let binding = mappingStore.binding(forKeyCode: Int(event.keyCode)),
+              let client = vncClient else { return false }
+        let size = client.framebufferSize
+        if case .tap(let x, let y) = binding.target {
+            return vm.injectTap(normalizedX: x, normalizedY: y,
+                                fbWidth: Int(size.width), fbHeight: Int(size.height))
+        }
+        return false
+    }
+
+    /// 取点回调：把 guest 归一化坐标写回待编辑绑定，重开编辑器
+    private func handleGuestTap(_ nx: Double, _ ny: Double) {
+        defer { pendingPickIndex = nil }
+        guard let idx = pendingPickIndex,
+              let id = mappingStore.activeProfileID,
+              var profile = mappingStore.profiles.first(where: { $0.id == id }),
+              idx < profile.bindings.count else { return }
+        profile.bindings[idx].target = .tap(x: nx, y: ny)
+        mappingStore.upsertProfile(profile)
+        isMappingEditing = true
     }
 
     /// 安装进度界面：安装器串口文本实时滚动
@@ -383,6 +470,8 @@ struct EmulatorView: View {
                 Label("键位映射", systemImage: "keyboard")
             }
             .buttonStyle(.bordered)
+            .disabled(vm.status != .running)
+            .help(vm.status == .running ? "编辑键位映射" : "虚拟机运行中才能编辑键位映射")
         }
     }
 

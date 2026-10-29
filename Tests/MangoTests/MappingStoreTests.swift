@@ -1,0 +1,109 @@
+import XCTest
+@testable import Mango
+
+/// M3 键位映射仓库：持久化 round-trip / 命中查询 / 增删
+@MainActor
+final class MappingStoreTests: XCTestCase {
+    private var tempURL: URL!
+    private var store: MappingStore!
+
+    override func setUp() async throws {
+        tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mango-mapping-test-\(UUID().uuidString).json")
+        store = MappingStore(fileURL: tempURL)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: tempURL)
+    }
+
+    func testEmptyStoreReturnsNoBinding() {
+        XCTAssertNil(store.binding(forKeyCode: 13))
+        XCTAssertTrue(store.profiles.isEmpty)
+    }
+
+    func testUpsertAddsAndUpdates() {
+        var profile = MappingProfile(name: "测试档案")
+        profile.bindings.append(Binding(source: .keyCode(13), target: .tap(x: 0.5, y: 0.5)))
+        store.upsertProfile(profile)
+        XCTAssertEqual(store.profiles.count, 1)
+        XCTAssertEqual(store.activeProfileID, profile.id, "首个档案自动激活")
+
+        profile.bindings.append(Binding(source: .keyCode(0), target: .tap(x: 0.1, y: 0.2)))
+        store.upsertProfile(profile)
+        XCTAssertEqual(store.profiles.count, 1, "同 id 覆盖")
+        XCTAssertEqual(store.profiles[0].bindings.count, 2)
+    }
+
+    func testBindingHitAndMiss() {
+        var profile = MappingProfile(name: "测试")
+        profile.bindings.append(Binding(source: .keyCode(13), target: .tap(x: 0.5, y: 0.5)))
+        store.upsertProfile(profile)
+
+        let hit = store.binding(forKeyCode: 13)
+        XCTAssertNotNil(hit)
+        if case .tap(let x, let y) = hit?.target {
+            XCTAssertEqual(x, 0.5, accuracy: 0.0001)
+            XCTAssertEqual(y, 0.5, accuracy: 0.0001)
+        } else {
+            XCTFail("目标应为 tap")
+        }
+        XCTAssertNil(store.binding(forKeyCode: 99), "未绑定键不命中")
+    }
+
+    func testNoActiveProfileMeansNoBinding() {
+        var profile = MappingProfile(name: "测试")
+        profile.bindings.append(Binding(source: .keyCode(13), target: .tap(x: 0.5, y: 0.5)))
+        store.upsertProfile(profile)
+        store.activeProfileID = nil
+        XCTAssertNil(store.binding(forKeyCode: 13), "停用映射后不命中")
+    }
+
+    func testDeleteProfileDeactivatesAndFallsBack() {
+        var p1 = MappingProfile(name: "一")
+        p1.bindings.append(Binding(source: .keyCode(13), target: .tap(x: 0.5, y: 0.5)))
+        store.upsertProfile(p1)
+        var p2 = MappingProfile(name: "二")
+        p2.bindings.append(Binding(source: .keyCode(0), target: .tap(x: 0.1, y: 0.1)))
+        store.upsertProfile(p2)
+
+        store.deleteProfile(id: p1.id)
+        XCTAssertEqual(store.profiles.count, 1)
+        XCTAssertEqual(store.activeProfileID, p2.id, "删除激活档案后回退到剩余档案")
+
+        store.deleteProfile(id: p2.id)
+        XCTAssertNil(store.binding(forKeyCode: 0), "全删后无命中")
+    }
+
+    func testPersistenceRoundTrip() {
+        var profile = MappingProfile(name: "持久化", packageBound: "com.example.game")
+        profile.bindings = [
+            Binding(source: .keyCode(13), target: .tap(x: 0.25, y: 0.75)),
+            Binding(source: .keyCode(49), target: .swipe(x1: 0.1, y1: 0.1, x2: 0.9, y2: 0.9, durationMs: 300)),
+        ]
+        store.upsertProfile(profile)
+
+        // 新实例从同一文件读回（save 是异步原子写，轮询等落盘）
+        let url = tempURL!
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, (try? Data(contentsOf: url)) == nil {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let reloaded = MappingStore(fileURL: url)
+        XCTAssertEqual(reloaded.profiles.count, 1)
+        XCTAssertEqual(reloaded.profiles[0].name, "持久化")
+        XCTAssertEqual(reloaded.profiles[0].packageBound, "com.example.game")
+        XCTAssertEqual(reloaded.profiles[0].bindings.count, 2)
+        if case .keyCode(let code) = reloaded.profiles[0].bindings[0].source {
+            XCTAssertEqual(code, 13)
+        } else {
+            XCTFail("round-trip 后 source 类型丢失")
+        }
+        if case .tap(let x, let y) = reloaded.profiles[0].bindings[0].target {
+            XCTAssertEqual(x, 0.25, accuracy: 0.0001)
+            XCTAssertEqual(y, 0.75, accuracy: 0.0001)
+        } else {
+            XCTFail("round-trip 后 target 类型丢失")
+        }
+    }
+}

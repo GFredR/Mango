@@ -53,3 +53,20 @@ public enum TouchTarget: Codable, Hashable, Sendable {
     /// 摇杆：屏幕上的圆形区域，输出连续方向
     case joystick(cx: Double, cy: Double, radius: Double)
 }
+
+/// 常用 macOS keyCode → 可读名（映射编辑器/画布标记共用）
+public enum KeyNames {
+    public static let byKeyCode: [Int: String] = [
+        0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
+        8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
+        16: "Y", 17: "T", 31: "O", 32: "U", 34: "I", 35: "P", 37: "L",
+        38: "J", 40: "K", 45: "N", 46: "M",
+        36: "Return", 49: "Space", 53: "Esc",
+        123: "←", 124: "→", 125: "↓", 126: "↑",
+        58: "Option", 56: "Left Shift", 59: "Control",
+    ]
+
+    public static func label(for keyCode: Int) -> String {
+        byKeyCode[keyCode] ?? "键码 \(keyCode)"
+    }
+}

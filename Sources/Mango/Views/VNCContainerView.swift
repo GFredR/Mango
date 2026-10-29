@@ -10,12 +10,18 @@ struct VNCContainerView: NSViewRepresentable {
     var isPortrait: Bool = false
     /// 全屏铺满（拉伸去黑边），见 VNCScreenView.stretchToFill
     var stretchToFill: Bool = false
+    /// 键位映射拦截（M3），见 VNCScreenView.externalKeyDown
+    var externalKeyDown: ((NSEvent) -> Bool)? = nil
+    /// 取点模式回调（键位映射编辑器），见 VNCScreenView.onGuestTap
+    var onGuestTap: ((Double, Double) -> Void)? = nil
 
     func makeNSView(context: Context) -> VNCScreenView {
         let view = VNCScreenView()
         view.attach(client: client)
         view.isPortrait = isPortrait
         view.stretchToFill = stretchToFill
+        view.externalKeyDown = externalKeyDown
+        view.onGuestTap = onGuestTap
         return view
     }
 
@@ -23,6 +29,8 @@ struct VNCContainerView: NSViewRepresentable {
         nsView.attachIfNeeded(client: client)
         nsView.isPortrait = isPortrait
         nsView.stretchToFill = stretchToFill
+        nsView.externalKeyDown = externalKeyDown
+        nsView.onGuestTap = onGuestTap
     }
 }
 
@@ -38,6 +46,11 @@ final class VNCScreenView: NSView {
     var isPortrait: Bool = false {
         didSet { needsDisplay = true }
     }
+    /// 键位映射拦截：返回 true = 事件已被映射消费（不转发 guest keysym）
+    var externalKeyDown: ((NSEvent) -> Bool)?
+    /// 取点模式回调（键位映射编辑器）：非 nil 时 mouseDown 返回 guest 归一化坐标
+    /// 并消费事件（不注入触摸）
+    var onGuestTap: ((Double, Double) -> Void)?
     /// 全屏铺满：忽略宽高比拉伸 guest 画面占满视图（去黑边）。
     /// 仅横屏生效；纯客户端绘制/映射变化，不触碰 VM 状态，退出全屏零风险。
     var stretchToFill: Bool = false {
@@ -129,6 +142,15 @@ final class VNCScreenView: NSView {
     }
 
     private func sendPointer(event: NSEvent, buttonMask: UInt8) {
+        let location = convert(event.locationInWindow, from: nil)
+        let flipped = CGPoint(x: location.x, y: bounds.height - location.y)
+        // 取点模式：回调归一化坐标并消费，不注入触摸
+        if let picker = onGuestTap, guestSize.width > 0, buttonMask == 1 {
+            let nx = max(0, min(1, flipped.x / bounds.width))
+            let ny = max(0, min(1, flipped.y / bounds.height))
+            picker(Double(nx), Double(ny))
+            return
+        }
         guard let guest = guestPoint(from: event) else {
             // 坐标映射失败（典型：guestSize 还没生效）→ 静默丢弃，必须留痕
             TouchTrace.log("视图层丢弃：guestPoint 映射失败 bounds=\(bounds.size) guestSize=\(guestSize)")
@@ -153,6 +175,8 @@ final class VNCScreenView: NSView {
     override func otherMouseUp(with event: NSEvent) { sendPointer(event: event, buttonMask: 0) }
 
     override func keyDown(with event: NSEvent) {
+        // 键位映射优先：命中绑定则由映射消费（注入触摸），不转发 keysym
+        if let handler = externalKeyDown, handler(event) { return }
         // 全屏时 Esc 必须留给系统退出全屏，绝不发给 guest——
         // 控制条已隐藏，Esc 是唯一键盘退出通道（防"退不出全屏"，用户红线）
         if event.keyCode == 53, window?.styleMask.contains(.fullScreen) == true {

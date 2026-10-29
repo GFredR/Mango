@@ -363,6 +363,21 @@ final class VMProcessManager: ObservableObject {
         }
     }
 
+    /// 键位映射注入：把归一化坐标的 tap 经 QMP 发到 guest（M3，主机侧直接注入）。
+    /// 仅模板路径可用（qmpClient 存在）；返回 false 表示通道不可用。
+    @discardableResult
+    func injectTap(normalizedX: Double, normalizedY: Double,
+                   fbWidth: Int, fbHeight: Int) -> Bool {
+        guard let qmp = qmpClient else { return false }
+        qmp.pointerEvent(x: Int(normalizedX * Double(fbWidth)),
+                         y: Int(normalizedY * Double(fbHeight)),
+                         down: true, fbWidth: fbWidth, fbHeight: fbHeight)
+        qmp.pointerEvent(x: Int(normalizedX * Double(fbWidth)),
+                         y: Int(normalizedY * Double(fbHeight)),
+                         down: false, fbWidth: fbWidth, fbHeight: fbHeight)
+        return true
+    }
+
     /// 在 guest 里执行命令并记录日志（串行队列保证顺序）
     private func runGuest(_ label: String,
                           _ command: String,
