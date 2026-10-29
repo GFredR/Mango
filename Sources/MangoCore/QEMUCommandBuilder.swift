@@ -123,7 +123,9 @@ public enum QEMUCommandBuilder {
         args += ["-device", "qemu-xhci,id=xhci"]
         args += ["-device", "usb-kbd"]
         if isBliss {
-            args += ["-device", "virtio-input-multi-touch-pci"]
+            // ⚠️ 设备名按本机 QEMU 实测：-device help 显示 virtio-multitouch-pci
+            //（MacPorts 11.1.2 无 upstream 的 virtio-input-multi-touch-pci 命名，实机踩坑）
+            args += ["-device", "virtio-multitouch-pci"]
             if let qmp = qmpSocketPath {
                 args += ["-qmp", "unix:\(qmp),server,nowait"]
             }
