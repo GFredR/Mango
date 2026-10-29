@@ -123,14 +123,15 @@ final class VMProcessManager: ObservableObject {
         }
 
         // ── 持久化编排：磁盘不存在 → 全自动安装；存在 → 从磁盘引导（数据持久化）──
-        let systemDisk = diskImage ?? AppPaths.systemDiskURL
+        var systemDisk = diskImage ?? AppPaths.systemDiskURL
         let bootTarget: QEMUCommandBuilder.BootTarget
         var effectiveISO = isoURL
         var bootAssetsOverride: ISOBootAssets.Assets?
         isBlissTemplate = false
 
         if let template = templateAssets {
-            // 模板模式：工作盘缺失时从模板复制（数据与模板隔离；重置=删工作盘）
+            // 模板模式：独立工作盘（绝不与旧 android-x86 系统盘混用——SRC 目录不同代不通配）
+            systemDisk = AppPaths.blissWorkingDiskURL
             do {
                 try BlissTemplate.provisionWorkingDisk(templateDisk: template.templateDisk,
                                                        workingDisk: systemDisk)

@@ -24,6 +24,12 @@ enum AppPaths {
         baseDirectory.appendingPathComponent("android.qcow2")
     }
 
+    /// Bliss 模板路径的独立工作盘（与旧 android-x86 系统盘隔离：
+    /// 旧盘上没有模板的 SRC 目录，混用会让 Bliss initrd 卡死在找系统——实机踩坑）
+    static var blissWorkingDiskURL: URL {
+        baseDirectory.appendingPathComponent("bliss.qcow2")
+    }
+
     /// 串口 socket 路径（安装驱动 / guest 命令通道共用）
     static var consoleSocketPath: String {
         baseDirectory.appendingPathComponent("console.sock").path
