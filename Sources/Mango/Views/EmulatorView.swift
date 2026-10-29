@@ -218,7 +218,7 @@ struct EmulatorView: View {
         .background(Color.black.opacity(0.85))
     }
 
-    /// 开箱即用：没有任何镜像时给一键获取入口
+    /// 开箱即用：没有任何镜像时给一键获取入口；模板就绪则只提示点启动
     private var bootstrapPane: some View {
         VStack(spacing: 14) {
             Image(systemName: "power")
@@ -227,18 +227,27 @@ struct EmulatorView: View {
             Text("虚拟机未启动")
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Button {
-                fetcher.fetch(ImageCatalog.androidX86_9_0_r2)
-            } label: {
-                Label("一键获取 Android-x86 镜像（约 921 MB）",
-                      systemImage: "arrow.down.circle.fill")
+            if templateReady {
+                Label("已内置模板盘，点击右上角「启动」即可", systemImage: "checkmark.seal.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text("免下载、免安装，直接进入 Android 13 桌面。")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Button {
+                    fetcher.fetch(ImageCatalog.androidX86_9_0_r2)
+                } label: {
+                    Label("一键获取 Android-x86 镜像（约 921 MB）",
+                          systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                Text("自动下载官方 Android-x86 9.0 正式版，下载完点「启动」即可。\n也可以点 + 导入本地 .iso / .img。")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            Text("自动下载官方 Android-x86 9.0 正式版，下载完点「启动」即可。\n也可以点 + 导入本地 .iso / .img。")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
         }
         .padding(24)
     }
