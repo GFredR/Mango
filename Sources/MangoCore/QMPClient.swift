@@ -12,6 +12,10 @@ final class QMPClient {
     private var trackingID = 0
     private var isDown = false
     private(set) var isConnected = false
+    /// 连接重试：App 启动 QMPClient 时 QEMU 可能还没建好 socket 文件（竞态实测），
+    /// 失败后必须重试，否则永久哑掉（实机踩坑：用户点击全部无反应）
+    private var retryCount = 0
+    private var stopped = false
 
     var onDebug: ((String) -> Void)?
 
@@ -19,20 +23,36 @@ final class QMPClient {
     static let absMax = 0x7FFF
 
     init(socketPath: String) {
+        self.socketPath = socketPath
+        connect()
+    }
+
+    private let socketPath: String
+
+    func close() {
+        stopped = true
+        connection?.cancel()
+        connection = nil
+        isConnected = false
+    }
+
+    private func connect() {
+        guard !stopped else { return }
         let endpoint = NWEndpoint.unix(path: socketPath)
         let conn = NWConnection(to: endpoint, using: .tcp)
         connection = conn
         conn.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.stopped else { return }
                 switch state {
                 case .ready:
                     self.isConnected = true
+                    self.retryCount = 0
                     self.onDebug?("[QMP] 已连接")
-                    // QMP 握手：先等问候语再协商，简化为直接发送（QEMU 容忍）
                     self.send(command: ["execute": "qmp_capabilities"])
-                case .failed(let error):
-                    self.onDebug?("[QMP] 连接失败：\(error.localizedDescription)")
+                case .failed, .cancelled:
+                    self.isConnected = false
+                    self.scheduleRetry()
                 default:
                     break
                 }
@@ -42,10 +62,15 @@ final class QMPClient {
         conn.start(queue: queue)
     }
 
-    func close() {
-        connection?.cancel()
-        connection = nil
-        isConnected = false
+    private func scheduleRetry() {
+        guard retryCount < 30 else {
+            onDebug?("[QMP] 重试 30 次仍失败，放弃（重启虚拟机可恢复）")
+            return
+        }
+        retryCount += 1
+        queue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.connect()
+        }
     }
 
     private func receiveLoop(_ conn: NWConnection) {
