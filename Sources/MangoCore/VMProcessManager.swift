@@ -53,14 +53,15 @@ final class VMProcessManager: ObservableObject {
     private var installerDriver: SerialInstallerDriver?
     private var guestConsole: GuestConsole?
     private var fileServer: LocalFileServer?
+    private var qmpClient: QMPClient?
     private var lastConfig: DeviceConfig?
     private var lastISO: URL?
     /// 安装在飞标志：从启动安装到 QEMU 退出为止；用于区分「装完退出」与「装到一半被打断」
     private var installInFlight = false
     private var installRebootRequested = false
     private var installMilestones: Set<String> = []
-    /// Bliss 模板路径：串口无 shell（实测），guest 命令走 adb 通道
-    private var isBlissTemplate = false
+    /// Bliss 模板路径：串口无 shell（实测），guest 命令走 adb 通道；指针走 QMP 触摸注入
+    @Published private(set) var isBlissTemplate = false
 
     var qemuAvailable: Bool { qemuBinaryPath != nil }
 
@@ -215,7 +216,8 @@ final class VMProcessManager: ObservableObject {
                                                      adbHostPort: adbPort,
                                                      vncPort: vncPort,
                                                      bootTarget: bootTarget,
-                                                     serialSocketPath: AppPaths.consoleSocketPath)
+                                                     serialSocketPath: AppPaths.consoleSocketPath,
+                                                     qmpSocketPath: AppPaths.qmpSocketPath)
         appendLog("$ qemu-system-x86_64 " + args.joined(separator: " "))
 
         let p = Process()
@@ -234,6 +236,8 @@ final class VMProcessManager: ObservableObject {
                 self.installerDriver = nil
                 self.guestConsole?.close()
                 self.guestConsole = nil
+                self.qmpClient?.close()
+                self.qmpClient = nil
                 self.fileServer?.stop()
                 self.fileServer = nil
                 self.isPortrait = false
@@ -292,6 +296,13 @@ final class VMProcessManager: ObservableObject {
         pipe(errPipe.fileHandleForReading)
         status = .running
 
+        // Bliss 模板路径：接 QMP 触摸注入通道（真触摸屏设备不吃 VNC 指针）
+        if isBlissTemplate {
+            let qmp = QMPClient(socketPath: AppPaths.qmpSocketPath)
+            qmp.onDebug = { [weak self] text in self?.appendLog(text) }
+            qmpClient = qmp
+        }
+
         // 安装模式：接串口驱动安装完成对话框（选 Reboot 退场），并把安装器界面投到画布
         if case .autoInstall = bootTarget {
             let driver = SerialInstallerDriver()
@@ -313,6 +324,19 @@ final class VMProcessManager: ObservableObject {
     }
 
     // MARK: - guest 命令功能
+
+    /// 给 VNC 客户端安装 QMP 触摸拦截器（仅模板路径；真触摸屏设备不吃 VNC 指针事件）。
+    /// buttonMask 语义：0 = 抬起，bit0 = 按下，其它 = 拖动（保持）。
+    func installTouchInterceptor(on client: VNCClient) {
+        guard isBlissTemplate, let qmp = qmpClient else { return }
+        client.pointerInterceptor = { [weak qmp, weak client] x, y, mask in
+            guard let qmp, let client else { return }
+            let size = client.framebufferSize
+            let down: Bool? = mask == 0 ? false : (mask & 1 == 1 ? true : nil)
+            qmp.pointerEvent(x: x, y: y, down: down,
+                             fbWidth: Int(size.width), fbHeight: Int(size.height))
+        }
+    }
 
     /// 在 guest 里执行命令并记录日志（串行队列保证顺序）
     private func runGuest(_ label: String,
@@ -602,6 +626,8 @@ final class VMProcessManager: ObservableObject {
         isInstalling = false
         installerDriver?.close_()
         installerDriver = nil
+        qmpClient?.close()
+        qmpClient = nil
         appendLog("[发送 SIGTERM]")
         p.terminate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self, weak p] in

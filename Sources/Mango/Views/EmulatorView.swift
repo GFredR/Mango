@@ -109,6 +109,7 @@ struct EmulatorView: View {
             vm?.log("[VNC] " + message)
         }
         vncClient = client
+        vm.installTouchInterceptor(on: client)
         client.connect(port: vm.vncHostPort)
     }
 

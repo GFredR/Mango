@@ -27,7 +27,8 @@ public enum QEMUCommandBuilder {
                                       adbHostPort: UInt16 = 5555,
                                       vncPort: UInt16 = 5901,
                                       bootTarget: BootTarget = .liveISO,
-                                      serialSocketPath: String? = nil) -> [String] {
+                                      serialSocketPath: String? = nil,
+                                      qmpSocketPath: String? = nil) -> [String] {
         var args: [String] = []
 
         // macOS Hypervisor.framework 硬件加速；-name mango 是孤儿清理的识别标记
@@ -113,9 +114,22 @@ public enum QEMUCommandBuilder {
         args += ["-device", "virtio-net-pci,netdev=net0"]
 
         // 输入设备（部分 QEMU 构建 q35 无默认 USB 总线，必须显式给 XHCI 控制器）
+        // Bliss 模板路径：usb-tablet 会被 Android 当光标设备画假鼠标 + 竖屏不走信箱变换
+        //（实测），换 virtio-input-multi-touch（真触摸屏，光标消失），指针经 QMP 注入。
+        let isBliss: Bool = {
+            if case .blissPersistent = bootTarget { return true }
+            return false
+        }()
         args += ["-device", "qemu-xhci,id=xhci"]
         args += ["-device", "usb-kbd"]
-        args += ["-device", "usb-tablet"]
+        if isBliss {
+            args += ["-device", "virtio-input-multi-touch-pci"]
+            if let qmp = qmpSocketPath {
+                args += ["-qmp", "unix:\(qmp),server,nowait"]
+            }
+        } else {
+            args += ["-device", "usb-tablet"]
+        }
 
         // 串口控制台（宿主 AF_UNIX）：安装驱动 / guest 命令通道都从这里走。
         // ⚠️ 曾经漏传 -serial：安装驱动连的是无人监听的 socket（安装全靠 AUTO_INSTALL 兜底）

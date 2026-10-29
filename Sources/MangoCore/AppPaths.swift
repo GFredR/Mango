@@ -35,6 +35,11 @@ enum AppPaths {
         baseDirectory.appendingPathComponent("console.sock").path
     }
 
+    /// QMP socket 路径（Bliss 模板路径的触摸注入通道）
+    static var qmpSocketPath: String {
+        baseDirectory.appendingPathComponent("qmp.sock").path
+    }
+
     static func ensureDirectories() {
         for dir in [baseDirectory, imagesDirectory, downloadsDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

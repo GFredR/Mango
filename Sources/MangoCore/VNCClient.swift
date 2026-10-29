@@ -340,11 +340,24 @@ final class VNCClient {
         connection?.send(content: data, completion: .contentProcessed { _ in })
     }
 
+    /// 指针事件拦截器（Bliss 触摸路径）：设置后指针事件不再走 RFB，
+    /// 交给调用方（QMP 触摸注入）。参数 = (x, y, buttonMask)
+    var pointerInterceptor: ((Int, Int, UInt8) -> Void)?
+
+    /// 当前 framebuffer 像素尺寸（QMP 触摸坐标换算基准）
+    var framebufferSize: CGSize {
+        CGSize(width: width, height: height)
+    }
+
     func sendPointer(x: Int, y: Int, buttonMask: UInt8) {
         queue.async { [weak self] in
             guard let self, self.phase == .updates, self.width > 0, self.height > 0 else { return }
             let clampedX = max(0, min(self.width - 1, x))
             let clampedY = max(0, min(self.height - 1, y))
+            if let interceptor = self.pointerInterceptor {
+                interceptor(clampedX, clampedY, buttonMask)
+                return
+            }
             self.sendRaw(RFB.pointerEvent(x: clampedX, y: clampedY, buttonMask: buttonMask))
         }
     }
