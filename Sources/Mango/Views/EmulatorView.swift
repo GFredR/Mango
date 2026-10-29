@@ -28,25 +28,31 @@ struct EmulatorView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        // 全屏 = 纯净画面：只留 canvas，藏掉状态栏/控制条/日志（四向无边框）。
+        // 退出全屏兜底：Esc（keyDown 已特判放行给系统）+ 顶部唤出系统菜单栏的绿按钮。
         VStack(spacing: 0) {
-            if !vm.qemuAvailable {
-                qemuMissingBanner
+            if !isFullScreen {
+                if !vm.qemuAvailable {
+                    qemuMissingBanner
+                    Divider()
+                }
+                statusBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 Divider()
             }
-            statusBar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            Divider()
             canvas
-            if showLogs {
+            if !isFullScreen {
+                if showLogs {
+                    Divider()
+                    logPane
+                        .frame(height: 150)
+                }
                 Divider()
-                logPane
-                    .frame(height: 150)
+                controlBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
             }
-            Divider()
-            controlBar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
         }
         .onAppear {
             vm.refreshQemu()
@@ -211,7 +217,7 @@ struct EmulatorView: View {
                 idlePane
             }
         }
-        .padding(16)
+        .padding(isFullScreen ? 0 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

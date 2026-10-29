@@ -153,6 +153,12 @@ final class VNCScreenView: NSView {
     override func otherMouseUp(with event: NSEvent) { sendPointer(event: event, buttonMask: 0) }
 
     override func keyDown(with event: NSEvent) {
+        // 全屏时 Esc 必须留给系统退出全屏，绝不发给 guest——
+        // 控制条已隐藏，Esc 是唯一键盘退出通道（防"退不出全屏"，用户红线）
+        if event.keyCode == 53, window?.styleMask.contains(.fullScreen) == true {
+            super.keyDown(with: event)
+            return
+        }
         guard let keysym = KeysymMap.keysym(keyCode: event.keyCode,
                                             characters: event.charactersIgnoringModifiers) else { return }
         client?.sendKey(keysym: keysym, down: true)
