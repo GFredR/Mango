@@ -78,6 +78,11 @@ final class QMPClient {
     }
 
     /// VNC framebuffer 坐标（像素）→ virtio 触摸事件。
+    /// 协议要点（QEMU 11.1.2 实测钉死）：
+    /// - QAPI schema 要求 mtt 事件 axis/value 永远必填（begin/end 也要带，尽管只被
+    ///   用来发 SLOT+TRACKING_ID），缺了整批被 QAPI 拒绝且无感知
+    /// - begin/end 不携带坐标，坐标只能经 data 事件（每次一轴）
+    /// - down 序列：begin → data x → data y → btn touch down
     /// - Parameters:
     ///   - down: nil = 移动（保持当前按住状态）
     ///   - fbSize: framebuffer 像素尺寸（坐标换算基准）
@@ -90,6 +95,7 @@ final class QMPClient {
             trackingID += 1
             isDown = true
             events.append(mtt("begin", axis: "x", value: ax))
+            events.append(mtt("data", axis: "x", value: ax))
             events.append(mtt("data", axis: "y", value: ay))
             events.append(btn(true))
         } else if down == false {
