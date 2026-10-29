@@ -59,6 +59,8 @@ final class VMProcessManager: ObservableObject {
     private var installInFlight = false
     private var installRebootRequested = false
     private var installMilestones: Set<String> = []
+    /// Bliss 模板路径：串口无 shell（实测），guest 命令走 adb 通道
+    private var isBlissTemplate = false
 
     var qemuAvailable: Bool { qemuBinaryPath != nil }
 
@@ -125,6 +127,7 @@ final class VMProcessManager: ObservableObject {
         let bootTarget: QEMUCommandBuilder.BootTarget
         var effectiveISO = isoURL
         var bootAssetsOverride: ISOBootAssets.Assets?
+        isBlissTemplate = false
 
         if let template = templateAssets {
             // 模板模式：工作盘缺失时从模板复制（数据与模板隔离；重置=删工作盘）
@@ -137,6 +140,7 @@ final class VMProcessManager: ObservableObject {
             }
             isInstalling = false
             effectiveISO = nil
+            isBlissTemplate = true
             bootTarget = .blissPersistent(srcPath: template.manifest.srcPath)
             bootAssetsOverride = ISOBootAssets.Assets(kernel: template.kernel, initrd: template.initrd)
             appendLog("[引导] 从模板工作盘启动（数据持久化；工作盘=\(systemDisk.lastPathComponent)）")
@@ -329,9 +333,18 @@ final class VMProcessManager: ObservableObject {
     }
 
     /// 竖屏/横屏切换：wm size 逻辑分辨率覆盖（实机验证：Chrome 立即竖排，网页游戏可玩）
+    /// Bliss 模板路径走 adb（串口无 shell）；android-x86 路径仍走串口。
     func toggleOrientation() {
-        guard status == .running, guestConsole != nil else {
+        guard status == .running else {
             appendLog("⚠️ 虚拟机未运行，无法切换方向")
+            return
+        }
+        if isBlissTemplate {
+            toggleOrientationViaAdb()
+            return
+        }
+        guard guestConsole != nil else {
+            appendLog("⚠️ guest 控制台未就绪，稍候再试")
             return
         }
         isPortrait.toggle()
@@ -350,6 +363,34 @@ final class VMProcessManager: ObservableObject {
         }
     }
 
+    /// Bliss 路径的竖屏切换：adb 通道（连接 + wm size + 回读）
+    private func toggleOrientationViaAdb() {
+        isPortrait.toggle()
+        let command = isPortrait ? "wm size 768x1024" : "wm size reset"
+        appendLog(isPortrait ? "[方向] 切换竖屏（768x1024，adb）" : "[方向] 切换横屏（adb）")
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            guard case .success = AdbChannel.connect(port: self.adbHostPort) else {
+                Task { @MainActor [weak self] in
+                    self?.isPortrait.toggle()
+                    self?.appendLog("⚠️ [方向] adb 连接失败——guest 可能还在启动，稍候再试")
+                }
+                return
+            }
+            switch AdbChannel.shell(port: self.adbHostPort, command: command, timeout: 20) {
+            case .failure(let error):
+                Task { @MainActor [weak self] in
+                    self?.isPortrait.toggle() // 失败回滚
+                    self?.appendLog("⚠️ [方向] 切换失败：\(error.localizedDescription)")
+                }
+            case .success:
+                Task { @MainActor [weak self] in
+                    self?.appendLog("[方向] 已切换")
+                }
+            }
+        }
+    }
+
     // MARK: - 中文输入法（Trime/同文，开源，GitHub Release 直供）
 
     /// Trime release asset 的 API 端点（github.com 网页走不通，api asset 大文件通道实测可用）
@@ -359,6 +400,10 @@ final class VMProcessManager: ObservableObject {
     /// 下载中文输入法 → 本地 HTTP 服务 → guest wget（NAT 10.0.2.2）→ pm install → ime 启用。
     /// 全流程已在实验环境端到端验证。
     func installChineseIME() {
+        if isBlissTemplate {
+            appendLog("[输入法] 模板盘已预装 Trime 并设为默认输入法，无需安装")
+            return
+        }
         guard status == .running, guestConsole != nil else {
             appendLog("⚠️ 虚拟机未运行，无法安装输入法")
             return
