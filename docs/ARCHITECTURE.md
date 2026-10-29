@@ -332,3 +332,33 @@ flowchart TD
 ## 十一、下一步（确认后执行）
 
 用户确认本文档方向后，进入 **M1：搭建 Xcode 工程脚手架**，建立可编译的 SwiftUI 空壳与模块目录，随后按 M2→M7 顺序逐项推进。每阶段交付以「可编译 + 该模块真实逻辑 + 双语文档同步 + 记忆日志」为完成标准（沿用用户既有工程纪律）。
+
+## 十二、Bliss 模板盘路线与真全屏（2026-10-29 落地，与实现同步）
+
+### 12.1 模板盘（MuMu 同款免安装）
+
+- **分发**：`mango-bliss13-v1.tar` = manifest.json（format 1 / system bliss13）
+  + 预装 qcow2 + kernel + initrd.img，逐文件 sha256（BlissTemplate.unpack，先校验后使用）
+- **数据隔离**：guest 永远只写工作盘 `bliss.qcow2`（provisionWorkingDisk 幂等复制，
+  模板只读）；「重置如新」= 删工作盘重复制，绝不触碰模板本体
+- **持久化机制**：/data 由 initrd `mount_data` 挂载，模板的 SRC 分区内置
+  `android-2024-10-11/data/` 目录 → bind mount 持久化（tmpfs 兜底即失忆，
+  详见 pitfalls 16）
+- **启动优先级**：模板就绪 → 无 ISO 直接启动；未就绪 → 经典 ISO 安装流程
+- **触摸管线**：virtio-multitouch-pci（本机 QEMU 设备名实测）+ QMP input-send-event
+  注入 MTT 序列；拖动/按下归一见 pitfalls 17；诊断落 TouchTrace（pitfalls 18）
+
+### 12.2 真全屏（用户体验决策）
+
+- 全屏 = 纯净画面：状态栏/控制条/日志/全部边距隐藏，画面拉伸铺满（4:3 fb 在
+  16:10 屏的取舍：stretch 变形换无黑边；等比铺满需 fb 动态 resize，暂不做）
+- **退出全屏双保险**：① keyDown 对 Esc 特判——全屏时放行给系统退出全屏而不发
+  guest（控制条隐藏后 Esc 是唯一键盘退出通道，被吞即"退不出"）；② 鼠标顶部
+  唤出系统菜单栏点绿按钮（macOS 原生通道，App 无法破坏）
+- 实现只改客户端绘制/坐标映射，不触碰 VM/guest 状态 = 无卡死路径
+
+### 12.3 文档索引补充
+
+- pitfalls 16-20（2026-10-29）：tmpfs 失忆 / 拖动归一 / 日志不可用与 ABX /
+  Taskbar 授权 / 无头验证 VM
+- BlissOS16-迁移方案.md 末尾附实施结果与遗留清单
