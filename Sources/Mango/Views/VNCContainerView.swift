@@ -8,17 +8,21 @@ struct VNCContainerView: NSViewRepresentable {
     /// framebuffer 仍是 1024x768，信箱区外的左右杆区是 SurfaceFlinger
     /// 永远不会重绘的死像素（残留横屏时代的旧画面）。客户端直接盖黑。
     var isPortrait: Bool = false
+    /// 全屏铺满（拉伸去黑边），见 VNCScreenView.stretchToFill
+    var stretchToFill: Bool = false
 
     func makeNSView(context: Context) -> VNCScreenView {
         let view = VNCScreenView()
         view.attach(client: client)
         view.isPortrait = isPortrait
+        view.stretchToFill = stretchToFill
         return view
     }
 
     func updateNSView(_ nsView: VNCScreenView, context: Context) {
         nsView.attachIfNeeded(client: client)
         nsView.isPortrait = isPortrait
+        nsView.stretchToFill = stretchToFill
     }
 }
 
@@ -32,6 +36,11 @@ final class VNCScreenView: NSView {
     }
     /// 竖屏模式下盖黑信箱区外的死像素（由 SwiftUI 侧传入）
     var isPortrait: Bool = false {
+        didSet { needsDisplay = true }
+    }
+    /// 全屏铺满：忽略宽高比拉伸 guest 画面占满视图（去黑边）。
+    /// 仅横屏生效；纯客户端绘制/映射变化，不触碰 VM 状态，退出全屏零风险。
+    var stretchToFill: Bool = false {
         didSet { needsDisplay = true }
     }
 
@@ -69,6 +78,11 @@ final class VNCScreenView: NSView {
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(bounds)
         guard let image = lastImage else { return }
+        // 铺满模式：直接占满视图（宽高分别缩放，轻微变形换无黑边）
+        if stretchToFill, !isPortrait {
+            context.draw(image, in: bounds)
+            return
+        }
         guard let fitted = AspectFitMapper.fittedRect(
             content: CGSize(width: image.width, height: image.height),
             in: bounds.size
@@ -103,6 +117,11 @@ final class VNCScreenView: NSView {
     private func guestPoint(from event: NSEvent) -> (x: Int, y: Int)? {
         let location = convert(event.locationInWindow, from: nil)
         let flipped = CGPoint(x: location.x, y: bounds.height - location.y)
+        // 铺满模式：视图与 guest 线性映射（无 letterbox 偏移）
+        if stretchToFill, !isPortrait, guestSize.width > 0, guestSize.height > 0 {
+            return (Int(flipped.x * guestSize.width / bounds.width),
+                    Int(flipped.y * guestSize.height / bounds.height))
+        }
         guard let point = AspectFitMapper.guestCoordinates(point: flipped,
                                                            in: bounds.size,
                                                            guest: guestSize) else { return nil }

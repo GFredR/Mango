@@ -23,6 +23,8 @@ struct EmulatorView: View {
     @State private var vncClient: VNCClient?
     /// 模板盘是否解包就绪（就绪则状态栏显示"内置模板"徽标而非 ISO 选择器）
     @State private var templateReady = false
+    /// 窗口是否处于 macOS 全屏（全屏时画面拉伸铺满去黑边）
+    @State private var isFullScreen = false
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -58,6 +60,12 @@ struct EmulatorView: View {
             if case .running = vm.status, vncClient == nil {
                 reconnectVNC()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            isFullScreen = false
         }
         .onChange(of: vm.status) { _, newStatus in
             // 模板解包发生在 start() 内，状态变化后重算徽标
@@ -191,9 +199,10 @@ struct EmulatorView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(8)
             } else if vm.status == .running, let client = vncClient {
-                VNCContainerView(client: client, isPortrait: vm.isPortrait)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(8)
+                VNCContainerView(client: client, isPortrait: vm.isPortrait,
+                                 stretchToFill: isFullScreen)
+                    .clipShape(RoundedRectangle(cornerRadius: isFullScreen ? 0 : 12, style: .continuous))
+                    .padding(isFullScreen ? 0 : 8)
             } else if case .downloading(let fraction) = fetcher.state {
                 downloadPane(fraction: fraction)
             } else if images.images.isEmpty {
