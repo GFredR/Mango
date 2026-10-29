@@ -11,10 +11,13 @@ public enum QEMUCommandBuilder {
     /// - liveISO：Live 模式从 ISO 引导（未安装盘时的旧路径）
     /// - autoInstall：首次启动把 Android-x86 全自动安装到磁盘（AUTO_INSTALL=force 零交互）
     /// - persistent(srcPath)：从装好的磁盘引导（SRC 指向分区内的系统目录），数据持久化
+    /// - blissPersistent(srcPath)：Bliss 13 模板盘持久化引导——无 ISO、无安装阶段，
+    ///   模板盘预装系统，参数走 Bliss 方言（见 ISOBootAssets.blissKernelCommandLine）
     public enum BootTarget: Equatable {
         case liveISO
         case autoInstall
         case persistent(srcPath: String)
+        case blissPersistent(srcPath: String)
     }
 
     public static func buildArguments(config: DeviceConfig,
@@ -75,6 +78,17 @@ public enum QEMUCommandBuilder {
             } else {
                 // 无内核资产时从磁盘自身的 GRUB 引导（安装时装了 GRUB）
                 args += ["-boot", "order=c"]
+            }
+        case .blissPersistent(let srcPath):
+            // Bliss 模板盘：kernel/initrd 随模板档案分发（用户没有 ISO 可抽取），
+            // 所以这里 bootAssets 是硬前提，缺失交给调用方校验而非静默回退 GRUB
+            // （GPT 盘 + BIOS GRUB 引导未验证，不可靠）。
+            if let assets = bootAssets {
+                args += ["-kernel", assets.kernel.path]
+                args += ["-initrd", assets.initrd.path]
+                args += ["-append", ISOBootAssets.blissKernelCommandLine(
+                    softwareRendering: config.graphicsBackend == .swiftShader,
+                    src: srcPath)]
             }
         case .liveISO:
             if let assets = bootAssets {

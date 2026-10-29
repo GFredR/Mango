@@ -2,6 +2,8 @@ import Foundation
 
 /// 从 Android-x86 ISO 中抽取 kernel / initrd，供 -kernel 直启。
 ///
+/// Bliss OS（android-x86 直系 fork）的内核命令行方言差异实测确认（见 blissKernelCommandLine）。
+///
 /// 为什么不用 ISO 自带的 GRUB 引导：默认 Live 条目的内核参数走 virtio-gpu DRM 路径，
 /// 在部分 QEMU 构建（如 MacPorts）上 gralloc-gbm 起不来 → SurfaceFlinger 崩溃循环 → 永远黑屏
 /// （实机踩坑，crash 栈：GLExtensions::initWithEGLStrings strlen(NULL)）。
@@ -49,6 +51,24 @@ public enum ISOBootAssets {
         // 但 WiFi 路径 DHCP 从未跑通；而 AOSP 以太网框架只跟踪 eth\d 命名的接口。
         // VIRT_WIFI=0 跳过改名 → eth0 被原生以太网框架接管 → DHCP/网络全通（实机验证）。
         parts.append("VIRT_WIFI=0")
+        return parts.joined(separator: " ")
+    }
+
+    /// Bliss OS（android-x86 直系 fork）的内核命令行，方言差异实测确认：
+    /// - **不传 SRC 之外的一切探测类参数**：live/安装引导靠 initrd 自动探测（传 iso-scan 会卡扫描循环）
+    /// - **必须 console=ttyS0**（带 console=）：Bliss 的 init 不认 androidboot.console=ttyS0，
+    ///   串口才既看得到内核日志，安装驱动也依赖串口
+    /// - **不传 androidboot.hardware**：initrd 内置（bliss_x86_64）
+    /// - **不传 VIRT_WIFI=0**：Bliss 不做 eth0→wifi_eth 改名，网络零改造直接通
+    /// - 持久化引导：SRC 指向模板盘内的系统目录（/android-2024-10-11）
+    public static func blissKernelCommandLine(softwareRendering: Bool,
+                                              src: String? = nil) -> String {
+        var parts = ["root=/dev/ram0", "console=ttyS0"]
+        if let src { parts.append("SRC=\(src)") }
+        if softwareRendering {
+            parts += ["nomodeset", "HWACCEL=0"]
+        }
+        parts.append("SETUPWIZARD=0")
         return parts.joined(separator: " ")
     }
 
