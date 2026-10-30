@@ -43,6 +43,10 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var apkProgress: (done: Int, total: Int) = (0, 0)
     /// M4 APK 安装状态文案（HUD 展示；空串=无提示）
     @Published private(set) var apkStatusMessage = ""
+    /// 图形后端被自动降级（virgl 不可用 → 软件渲染）；UI 据此弹说明横幅
+    @Published private(set) var graphicsDegraded = false
+    /// 降级说明文案（中文，UI 横幅展示）
+    @Published private(set) var graphicsDegradedReason = ""
 
     init() {
         // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
@@ -104,7 +108,12 @@ final class VMProcessManager: ObservableObject {
             displayHelp: Self.displayHelpOutput(qemuPath: qemu)
         )
         if effectiveBackend != config.graphicsBackend {
+            graphicsDegraded = true
+            graphicsDegradedReason = "本机 QEMU 不支持 virgl（缺 egl-headless 显示后端），已自动切换到软件渲染。3D 手游帧率会受限；界面与 2D 应用不受影响。"
             appendLog("⚠️ 本机 QEMU 不支持 virgl（缺 egl-headless），已自动回退软件渲染")
+        } else {
+            graphicsDegraded = false
+            graphicsDegradedReason = ""
         }
         let effectiveConfig = DeviceConfig(cpuCores: config.cpuCores,
                                            memoryGB: config.memoryGB,
@@ -251,6 +260,8 @@ final class VMProcessManager: ObservableObject {
                 self.apkInstalling = false
                 self.apkProgress = (0, 0)
                 self.apkStatusMessage = ""
+                self.graphicsDegraded = false
+                self.graphicsDegradedReason = ""
 
                 // 安装在飞：区分「装完选了 Reboot」与「装到一半被打断」
                 if self.installInFlight {

@@ -20,6 +20,11 @@ struct EmulatorView: View {
     @State private var lastError: String?
     @State private var showingError = false
     @State private var vncClient: VNCClient?
+    /// FPS 浮层显示的实时帧率（来自 VNCClient.onFrameRate）
+    @State private var fps: Double = 0
+    /// 降级说明横幅是否已被用户关闭（重新判定降级时复位）
+    @State private var dismissedDegradedWarning = false
+    @AppStorage("ui.showFps") private var showFps = false
     /// 模板盘是否解包就绪（就绪则状态栏显示"内置模板"徽标而非 ISO 选择器）
     @State private var templateReady = false
     /// 窗口是否处于 macOS 全屏（全屏时画面拉伸铺满去黑边）
@@ -51,7 +56,30 @@ struct EmulatorView: View {
                 Divider()
             }
             canvas
-                .overlay(alignment: .top) { apkInstallHud }
+                .overlay(alignment: .top) {
+                    VStack(spacing: 0) {
+                        apkInstallHud
+                        if vm.graphicsDegraded, !dismissedDegradedWarning {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.yellow)
+                                Text(vm.graphicsDegradedReason)
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button {
+                                    dismissedDegradedWarning = true
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(10)
+                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.top, 16)
+                            .padding(.horizontal, 16)
+                        }
+                    }
+                }
                 .overlay {
                     if isDropTarget {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -106,6 +134,9 @@ struct EmulatorView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
             isFullScreen = false
+        }
+        .onChange(of: vm.graphicsDegraded) { _, _ in
+            dismissedDegradedWarning = false
         }
         .onChange(of: vm.status) { _, newStatus in
             // 模板解包发生在 start() 内，状态变化后重算徽标
@@ -166,6 +197,7 @@ struct EmulatorView: View {
         }
         vncClient = client
         vm.installTouchInterceptor(on: client)
+        client.onFrameRate = { [self] value in self.fps = value }
         client.connect(port: vm.vncHostPort)
         // M3.5：把注入通道接到映射控制器（经 QMP，Bliss 模板路径专用）
         mappingController.sendPointer = { [weak vm, weak client] nx, ny, down in
@@ -336,6 +368,23 @@ struct EmulatorView: View {
                                             geometry: geo)
                         }
                     }
+                }
+
+                // FPS 浮层（运行中且开启时显示，右上角叠加）
+                if showFps, vm.status == .running {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Text("FPS \(Int(fps))")
+                                .font(.system(size: 12, design: .monospaced).weight(.semibold))
+                                .padding(6)
+                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .foregroundStyle(.green)
+                                .padding(10)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
             }
         }

@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.5（2026-10-30 更新：M1–M4 已交付；**M5a 应用下载已落地**——F-Droid 应用库（拉取 index-v1.json + 缓存 + 搜索 + 一键下载安装）+ 微型浏览器 `.apk` 下载接管正式接通 `installApk`；M5b Sparkle 自动更新因需开发者证书 + 公开 Releases 后置；111 测试全绿）。
+> 文档状态：v0.6（2026-10-30 更新：M1–M5a 已交付；**M6 性能观测代码侧已落地**——VNCClient 滑动窗口帧率统计（纯函数可单测）+ 画布 FPS 浮层（设置可开关）+ virgl 不可用时的降级说明横幅（本就自动降级，现补 UI 可见）；本机帧率实测仍待用户在自有 Mac 上迭代；117 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -162,6 +162,12 @@ flowchart TD
   - **下载接管**：`WKDownloadDelegate` 接管页面 `.apk` 下载，落盘 `Downloads/`（重名加序号）；下载完成后 `BrowserViewModel.installDownloaded` 调 `vm.installApk([file])` 直接安装（M5a 正式接通，此前为占位提示）。
   - 安全边界：仅是通用 WebView，应用不索引、不推荐任何盗版源；用户对访问站点自负其责（与 §三 合法源原则一致）。
 
+### 4.8 性能观测（Core/Perf）✅ 已落地（M6 代码侧，2026-10-30）
+- **FPS 浮层**：`VNCClient` 在 `renderAndRequest` 内基于 `onFrame` 时间戳维护 1 秒滑动窗口统计输出帧率，抽纯函数 `fps(in:window:now:)`（已单测 `VNCClientFrameRateTests`）；每秒经 `onFrameRate` 回调推送主线程。`EmulatorView` 画布右上角叠加 `FPS n` 浮层，由设置「显示帧率」开关控制（默认关）。
+  - 语义：VNC 为增量更新，画面静止时不送帧，故 FPS 反映**真实输出帧率**，静止时自然偏低属正常。
+- **降级说明横幅**：后端能力探测（`VMProcessManager.effectiveBackend` + `displayHelpOutput`）本就存在——virgl 需要 QEMU 构建带 `egl-headless`，缺则自动落到软件渲染（`nomodeset` 内核参数已落实于 `ISOBootAssets`）。M6 补上 **UI 可见性**：降级时 `graphicsDegraded=true` 并带中文说明，画布顶部弹横幅提示「3D 手游帧率受限，界面/2D 不受影响」，可手动关闭。
+- **本机实测仍是闭环短板**：量化具体帧率、寻找可行 virgl 构建路径，必须由用户在自有 Mac 上跑真 Bliss + 真手游完成（沙箱无真实 GPU/游戏，AI 推不动）。
+
 ---
 
 ---
@@ -229,7 +235,7 @@ Mango/
 | M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 | **✅ 已交付（2026-10-30）** |
 | M5a | 应用下载（F-Droid 应用库 + 微型内置浏览器下载接管） | 商店列表 + 浏览器直下 + 一键安装 | M1 | **✅ 已交付（2026-10-30）** |
 | M5b | 自动更新（Sparkle） | 版本提示 + 下载安装 | M1 | ⏸ 后置：待 Apple 开发者账号签名 + 公开 GitHub Releases |
-| M6 | 性能调优与实测 | FPS 达标/降级说明 | M2–M5，需本机迭代 |
+| M6 | 性能调优与实测 | FPS 浮层+降级横幅（代码侧已落地）；本机帧率实测待用户迭代 | M2–M5，需本机迭代 | **🟡 代码侧已交付（2026-10-30）；本机实测待用户** |
 | M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
 
 ---

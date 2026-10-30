@@ -11,6 +11,21 @@ final class VNCClient {
     var onReady: ((Int, Int) -> Void)?
     var onError: ((String) -> Void)?
 
+    /// 输出帧率回调（主线程）：每秒推送一次最近 1s 内收到的帧数。
+    /// VNC 为增量更新，画面静止时不送帧，故静止时 FPS 自然偏低——反映真实输出帧率。
+    var onFrameRate: ((Double) -> Void)?
+
+    // MARK: 帧率统计（滑动窗口：最近 1s 内 onFrame 次数）
+    private var frameTimestamps: [CFAbsoluteTime] = []
+    private var lastFpsReport: CFAbsoluteTime = 0
+
+    /// 纯函数：统计 [now-window, now] 窗口内的帧数（可单测）。
+    nonisolated static func fps(in timestamps: [CFAbsoluteTime],
+                               window: CFAbsoluteTime = 1.0,
+                               now: CFAbsoluteTime) -> Int {
+        timestamps.filter { now - $0 <= window }.count
+    }
+
     private let queue = DispatchQueue(label: "mango.vnc.client")
     private var connection: NWConnection?
     /// 收包缓冲。⚠️ Data 的 removeFirst 不重定基（startIndex 保留原偏移），
@@ -121,6 +136,8 @@ final class VNCClient {
         rectsRemaining = 0
         currentRect = nil
         cachedFrame = nil
+        frameTimestamps.removeAll()
+        lastFpsReport = 0
     }
 
     private func fail(_ message: String) {
@@ -290,6 +307,14 @@ final class VNCClient {
                 vlog("首帧已渲染 \(image.width)x\(image.height)")
             }
             cachedFrame = image
+            let now = CFAbsoluteTimeGetCurrent()
+            frameTimestamps.append(now)
+            frameTimestamps.removeAll { now - $0 > 1.0 }
+            if now - lastFpsReport >= 1.0 {
+                lastFpsReport = now
+                let fpsValue = Double(frameTimestamps.count)
+                DispatchQueue.main.async { [weak self] in self?.onFrameRate?(fpsValue) }
+            }
             DispatchQueue.main.async { [weak self] in self?.onFrame?(image) }
         }
         sendRaw(RFB.framebufferUpdateRequest(incremental: true, width: width, height: height))
