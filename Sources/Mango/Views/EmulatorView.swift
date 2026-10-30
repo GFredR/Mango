@@ -259,7 +259,8 @@ struct EmulatorView: View {
                                  stretchToFill: isFullScreen,
                                  externalKeyDown: handleKeyDown,
                                  externalKeyUp: handleKeyUp,
-                                 onGuestTap: handleGuestTap)
+                                 // 取点模式才启用 onGuestTap：否则置 nil，正常触控（含上滑解锁）必须落到 guest
+                                 onGuestTap: (pendingPickIndex != nil || pendingJoystickID != nil) ? handleGuestTap : nil)
 
                 // 取点模式横幅
                 if pendingPickIndex != nil {
