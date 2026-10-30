@@ -71,6 +71,23 @@ enum AdbChannel {
         return run([adb, "-s", "127.0.0.1:\(port)", "shell", command], timeout: timeout)
     }
 
+    /// 安装 APK：直接吃本机 apk 绝对路径（adb 从宿主侧 push 进 guest）。
+    /// 返回输出文本——成功含 "Success"，失败含 `INSTALL_FAILED_*` / `Failure [...]` 等 guest 侧原因，
+    /// 调用方据此给用户可读的失败归因。
+    /// - Parameters:
+    ///   - apkPath: 宿主上的 .apk 绝对路径（拖入/选择得到的本地文件）
+    ///   - port: guest adbd 经 QEMU hostfwd 暴露的宿主端口（VMProcessManager.adbHostPort）
+    ///   - timeout: 大 APK 安装可能耗时，默认 180s
+    static func install(apkPath: String,
+                       port: UInt16,
+                       timeout: TimeInterval = 180) -> Result<String, AdbError> {
+        guard let adb = locateBinary() else { return .failure(.binaryNotFound) }
+        guard FileManager.default.fileExists(atPath: apkPath) else {
+            return .failure(.commandFailed("APK 文件不存在：\(apkPath)"))
+        }
+        return run([adb, "-s", "127.0.0.1:\(port)", "install", "-r", apkPath], timeout: timeout)
+    }
+
     /// 带 超时 的进程执行：超时 SIGKILL 并报 timeout（防 adb 卡死拖垮调用方）
     private static func run(_ arguments: [String], timeout: TimeInterval) -> Result<String, AdbError> {
         let p = Process()

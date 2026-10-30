@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.3（2026-10-30 更新：M1–M3a 已交付；M3.5 摇杆/滑动映射闭环——键盘→虚拟摇杆持续偏移、按键→一次性滑动，已并入主机侧 QMP 注入，102 测试全绿）。
+> 文档状态：v0.4（2026-10-30 更新：M1–M3a 已交付；M3.5 摇杆/滑动映射闭环；**M4 APK 安装 + 横竖屏切换已落地**——拖拽/选择 .apk 经 `adb install -r` 安装、安装进度/错误 HUD、一键旋转，107 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -130,9 +130,13 @@ flowchart TD
 - **运行时**：主机侧事件 → 查当前 profile → 经 adb 转发 socket → Guest InputBridge 注入。
 - **默认预设**：针对常见手游类型（MOBA/射击/FPS）提供 2–3 套开箱预设，用户可改。
 
-### 4.3 APK Installer（Core/APK）
-- 拖拽 .apk 到窗口 → 调用 `adb install -r <path>`；支持批量与安装进度反馈。
-- 文件选择安装；安装失败给出 Guest 侧 `pm install` 错误原因。
+### 4.3 APK Installer（Core/APK）—— M4 已交付
+- **入口**：① 把 .apk 文件拖到模拟器画布（拖拽悬停高亮蓝框）→ 自动安装；② 控制条「安装 APK」按钮 → 文件选择（支持多选批量）。
+- **实现**：`AdbChannel.install(apkPath:port:timeout:)` 封装 `adb -s 127.0.0.1:<port> install -r <path>`（直接吃本机 apk 路径，adb 从宿主侧 push 进 guest，Bliss/非 Bliss 均经 hostfwd 5555 通道）。
+- **状态机**（`VMProcessManager.installApk`）：`extractApkURLs` 按扩展名过滤 → `looksLikeApk` 把关（PK 魔数 + 体量） → 后台队列 `adb connect` → 顺序安装 → 实时进度 `(done/total)` + 结果 HUD（成功含 `Success`、失败含 `INSTALL_FAILED_*` 原因），结果 6 秒后自动淡出。
+- **错误处理**：虚拟机未运行 / 未识别 apk / adb 连接失败 均给出可读提示并写日志；安装态在 VM 停止/退出时复位。
+- **测试**：`ApkInstallTests` 覆盖 `extractApkURLs` 过滤（含大写扩展名、混入非 apk 剔除）与 `looksLikeApk` 空文件守卫；`swift test` 107 全绿。
+- 注：当前主路径为 Bliss 模板（adb 已验证可用）；非 Bliss 的 android-x86 若 guest 内 adbd 未起，需在 guest 自行 `start adbd`，届时 `connect` 失败会有明确报错而非卡死。
 
 ### 4.4 App Catalog（Core/Catalog）
 - F-Droid API 拉取包列表（带图标/简介/版本/下载直链）。
@@ -218,7 +222,7 @@ Mango/
 | M1 | Xcode 工程脚手架 + 空壳可编译 | 能 run 的空 App | M0 |
 | M2 | VM Engine：QEMU 启动 Android-x86（HVF） | 能开机进系统 | M1，需本机实测镜像 |
 | M3 | 输入与键位映射（含 InputBridge APK） | 键盘/手柄→触摸 | M2 |
-| M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 |
+| M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 | **✅ 已交付（2026-10-30）** |
 | M5 | 应用下载（F-Droid + 微型内置浏览器）+ 自动更新（Sparkle） | 商店 + 浏览器直下 + 更新提示 | M1 |
 | M6 | 性能调优与实测 | FPS 达标/降级说明 | M2–M5，需本机迭代 |
 | M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |

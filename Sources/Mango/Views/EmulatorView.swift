@@ -32,6 +32,8 @@ struct EmulatorView: View {
     @State private var pendingPickIndex: Int?
     /// 待取点的摇杆中心 UUID（非 nil = 画布处于摇杆中心点取点模式）
     @State private var pendingJoystickID: UUID?
+    /// M4 APK 安装：拖拽悬停高亮
+    @State private var isDropTarget = false
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -49,6 +51,31 @@ struct EmulatorView: View {
                 Divider()
             }
             canvas
+                .overlay(alignment: .top) { apkInstallHud }
+                .overlay {
+                    if isDropTarget {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(.blue, lineWidth: 3)
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { providers in
+                    var urls: [URL] = []
+                    let group = DispatchGroup()
+                    for provider in providers {
+                        group.enter()
+                        provider.loadObject(ofClass: URL.self) { url, _ in
+                            if let url = url { urls.append(url) }
+                            group.leave()
+                        }
+                    }
+                    group.notify(queue: .main) {
+                        guard !urls.isEmpty else { return }
+                        vm.installApk(urls)
+                    }
+                    return true
+                }
             if !isFullScreen {
                 if showLogs {
                     Divider()
@@ -359,6 +386,30 @@ struct EmulatorView: View {
         isMappingEditing = true
     }
 
+    /// APK 安装状态 HUD：安装进行中显示进度；完成后显示结果（6 秒后由 VM 自动清除文案）
+    private var apkInstallHud: some View {
+        Group {
+            if vm.apkInstalling || !vm.apkStatusMessage.isEmpty {
+                VStack(spacing: 8) {
+                    if vm.apkInstalling {
+                        ProgressView(value: Double(vm.apkProgress.done),
+                                     total: Double(max(1, vm.apkProgress.total)))
+                            .frame(width: 220)
+                        Text("安装中 \(vm.apkProgress.done)/\(vm.apkProgress.total)")
+                            .font(.caption)
+                            .monospacedDigit()
+                    }
+                    Text(vm.apkStatusMessage)
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(14)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.top, 16)
+            }
+        }
+    }
+
     /// 安装进度界面：安装器串口文本实时滚动
     private var installConsole: some View {
         ScrollView {
@@ -452,7 +503,7 @@ struct EmulatorView: View {
             if vm.isInstalling {
                 return "首次启动正在把系统安装到虚拟磁盘（一次性，约 3-5 分钟）。\n完成后会自动重启进入系统，之后数据会一直保留。"
             }
-            return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射已支持：点按 / 滑动 / 虚拟摇杆（WASD 连续偏移）。"
+            return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射已支持：点按 / 滑动 / 虚拟摇杆（WASD 连续偏移）。\n拖入 .apk 文件即可安装应用。"
         }
         return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"
     }
@@ -488,6 +539,14 @@ struct EmulatorView: View {
                 Label("中文输入法", systemImage: "globe")
             }
             .disabled(vm.status != .running || vm.imeInstalling)
+
+            Button {
+                pickApk()
+            } label: {
+                Label("安装 APK", systemImage: "square.and.arrow.down")
+            }
+            .disabled(vm.status != .running || vm.apkInstalling)
+            .help(vm.status == .running ? "选择 .apk 安装，或把文件拖到画布上" : "虚拟机运行中才能安装 APK")
 
             mappingButton
 
@@ -626,6 +685,18 @@ struct EmulatorView: View {
         } catch {
             showError(error.localizedDescription)
         }
+    }
+
+    /// M4：选择 .apk 安装（支持多选批量）
+    private func pickApk() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.message = "选择要安装的 APK（可多选）"
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk")].compactMap { $0 }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        vm.installApk(panel.urls)
     }
 
     private func pickImage() {

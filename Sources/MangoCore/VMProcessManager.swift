@@ -37,6 +37,12 @@ final class VMProcessManager: ObservableObject {
     @Published private(set) var isPortrait = false
     /// 中文输入法安装进行中
     @Published private(set) var imeInstalling = false
+    /// M4 APK 安装：进行中（拖拽/选择安装期间为 true，按钮与拖拽禁用）
+    @Published private(set) var apkInstalling = false
+    /// M4 APK 安装进度（已完成数 / 总数）
+    @Published private(set) var apkProgress: (done: Int, total: Int) = (0, 0)
+    /// M4 APK 安装状态文案（HUD 展示；空串=无提示）
+    @Published private(set) var apkStatusMessage = ""
 
     init() {
         // App 退出时带上 QEMU 子进程，否则孤儿会累积占端口吃 CPU（实机踩坑）
@@ -242,6 +248,9 @@ final class VMProcessManager: ObservableObject {
                 self.fileServer?.stop()
                 self.fileServer = nil
                 self.isPortrait = false
+                self.apkInstalling = false
+                self.apkProgress = (0, 0)
+                self.apkStatusMessage = ""
 
                 // 安装在飞：区分「装完选了 Reboot」与「装到一半被打断」
                 if self.installInFlight {
@@ -597,6 +606,103 @@ final class VMProcessManager: ObservableObject {
         return size > 1_000_000 && size < 100_000_000
     }
 
+    // MARK: - APK 安装（M4）：拖拽 / 选择 → adb install -r
+
+    /// 从拖放/选择得到的 URL 列表中筛出 .apk（纯函数，可单测）。
+    /// 仅按扩展名过滤——真正的有效性（魔数/体量）在安装前由 `looksLikeApk` 把关。
+    nonisolated static func extractApkURLs(from urls: [URL]) -> [URL] {
+        urls.filter { $0.pathExtension.lowercased() == "apk" }
+    }
+
+    /// 安装一组 APK（拖拽/文件选择入口）。
+    /// 流程：扩展名过滤 → 逐文件 `looksLikeApk` 把关 → 后台队列连 adb → 顺序 `adb install -r`
+    /// → 实时进度/结果经 @Published 暴露给 UI。`adbHostPort` 为 0（未运行）时直接报错。
+    func installApk(_ urls: [URL]) {
+        let apks = Self.extractApkURLs(from: urls)
+        guard !apks.isEmpty else {
+            appendLog("⚠️ [APK] 没有可安装的 .apk 文件")
+            apkStatusMessage = "未识别到 .apk 文件"
+            return
+        }
+        guard status == .running else {
+            apkStatusMessage = "虚拟机未运行，无法安装 APK"
+            appendLog("⚠️ [APK] 虚拟机未运行，已取消安装")
+            return
+        }
+        guard !apkInstalling else { return }
+
+        apkInstalling = true
+        apkProgress = (0, apks.count)
+        apkStatusMessage = "正在准备安装（\(apks.count) 个 APK）…"
+
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            guard case .success = AdbChannel.connect(port: self.adbHostPort) else {
+                Task { @MainActor [weak self] in
+                    self?.finishApk(message: "⚠️ adb 连接失败（guest 可能还在启动，稍候再试）", ok: false)
+                }
+                return
+            }
+            // 有效 APK 把关：剔除非 apk（如误拖入的 zip/doc）
+            let valid = apks.filter { Self.looksLikeApk(at: $0) }
+            guard !valid.isEmpty else {
+                Task { @MainActor [weak self] in
+                    self?.finishApk(message: "⚠️ 拖入的文件不是有效的 APK", ok: false)
+                }
+                return
+            }
+            var failed: [(String, String)] = []
+            for (index, apk) in valid.enumerated() {
+                let name = apk.lastPathComponent
+                Task { @MainActor [weak self] in
+                    self?.apkStatusMessage = "正在安装 \(name)（\(index + 1)/\(valid.count)）…"
+                }
+                switch AdbChannel.install(apkPath: apk.path, port: self.adbHostPort) {
+                case .failure(let error):
+                    failed.append((name, error.localizedDescription))
+                case .success(let output):
+                    if output.contains("Success") || output.contains("成功") {
+                        // 安装成功，继续下一个
+                    } else {
+                        failed.append((name, output.isEmpty ? "未知失败" : output))
+                    }
+                }
+                Task { @MainActor [weak self] in
+                    self?.apkProgress = (index + 1, valid.count)
+                }
+            }
+            let summary: String
+            if failed.isEmpty {
+                summary = "✅ 已安装 \(valid.count) 个 APK"
+            } else {
+                let detail = failed.map { "\($0): \($1)" }.joined(separator: "；")
+                summary = "⚠️ \(valid.count - failed.count)/\(valid.count) 成功；失败：\(detail)"
+            }
+            Task { @MainActor [weak self] in
+                self?.finishApk(message: summary, ok: failed.isEmpty)
+            }
+        }
+    }
+
+    /// 收尾：复位安装态 + 写日志 + 设置 HUD 文案（HUD 由 UI 侧定时淡出）
+    private func finishApk(message: String, ok: Bool) {
+        apkInstalling = false
+        apkStatusMessage = message
+        appendLog("[APK] \(message)")
+        // 若全部失败，保留进度为 (0,total) 让用户看清失败；否则清零
+        if !ok, apkProgress.done == 0 {
+            // 保持当前进度（可能部分成功）
+        } else if ok {
+            apkProgress = (0, 0)
+        }
+        // 结果文案 6 秒后自动淡出（仅在不处于安装中时）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, !self.apkInstalling else { return }
+            self.apkStatusMessage = ""
+            self.apkProgress = (0, 0)
+        }
+    }
+
     /// 清洗安装器串口输出 → 画布行缓冲 + 里程碑日志
     private func consumeInstallerOutput(_ text: String) {
         var cleaned = text.replacingOccurrences(
@@ -674,6 +780,9 @@ final class VMProcessManager: ObservableObject {
         guard let p = process else { return }
         status = .stopping
         isInstalling = false
+        apkInstalling = false
+        apkStatusMessage = ""
+        apkProgress = (0, 0)
         installerDriver?.close_()
         installerDriver = nil
         qmpClient?.close()
