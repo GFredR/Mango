@@ -3,6 +3,7 @@ import WebKit
 
 /// 微型内置浏览器：地址栏 + WKWebView + 下载接管
 struct MiniBrowserScreen: View {
+    @ObservedObject var vm: VMProcessManager
     @StateObject private var model = BrowserViewModel()
 
     var body: some View {
@@ -25,6 +26,7 @@ struct MiniBrowserScreen: View {
             }
         }
         .frame(minWidth: 640)
+        .onAppear { model.vm = vm }
     }
 
     private var addressBar: some View {

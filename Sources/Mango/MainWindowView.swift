@@ -57,9 +57,9 @@ struct MainWindowView: View {
         case .emulator:
             EmulatorView(vm: vm)
         case .appLibrary:
-            AppLibraryView()
+            AppLibraryView(vm: vm)
         case .browser:
-            MiniBrowserScreen()
+            MiniBrowserScreen(vm: vm)
         case .gba:
             ContentUnavailableView {
                 Label(SidebarSection.gba.title, systemImage: SidebarSection.gba.icon)

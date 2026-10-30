@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.4（2026-10-30 更新：M1–M3a 已交付；M3.5 摇杆/滑动映射闭环；**M4 APK 安装 + 横竖屏切换已落地**——拖拽/选择 .apk 经 `adb install -r` 安装、安装进度/错误 HUD、一键旋转，107 测试全绿）。
+> 文档状态：v0.5（2026-10-30 更新：M1–M4 已交付；**M5a 应用下载已落地**——F-Droid 应用库（拉取 index-v1.json + 缓存 + 搜索 + 一键下载安装）+ 微型浏览器 `.apk` 下载接管正式接通 `installApk`；M5b Sparkle 自动更新因需开发者证书 + 公开 Releases 后置；111 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -138,24 +138,28 @@ flowchart TD
 - **测试**：`ApkInstallTests` 覆盖 `extractApkURLs` 过滤（含大写扩展名、混入非 apk 剔除）与 `looksLikeApk` 空文件守卫；`swift test` 107 全绿。
 - 注：当前主路径为 Bliss 模板（adb 已验证可用）；非 Bliss 的 android-x86 若 guest 内 adbd 未起，需在 guest 自行 `start adbd`，届时 `connect` 失败会有明确报错而非卡死。
 
-### 4.4 App Catalog（Core/Catalog）
-- F-Droid API 拉取包列表（带图标/简介/版本/下载直链）。
-- 搜索、分类、一键下载 + 自动安装（复用 APK Installer）。
-- 用户自定义 APK URL 入口。
+### 4.4 App Catalog（Core/Catalog）✅ 已落地（M5a，2026-10-30）
+- **数据来源**：F-Droid 官方仓库索引 `https://f-droid.org/repo/index-v1.json`（全开源、合法）。
+- 拉取后解析 `apps[]` + `packages[]`，优先取 `localized.en-US` 的 name/summary/icon；取 `added` 最新版本的 `apkName` 作为下载直链。
+- **缓存**：解析出的精简应用列表落盘 `AppPaths.baseDirectory/fdroid-index-cache.json`，重启免重拉。
+- **搜索过滤**：按名称 / 包名 / 简介实时过滤（`FdroidCatalog.filtered`）。
+- **一键安装**：点「安装」→ 下载 APK 到 `Downloads/`（重名加序号）→ 复用 M4 的 `VMProcessManager.installApk`（Bliss 走 `adb install -r`）；VM 未运行时按钮禁用。
+- **自定义 APK URL**：底部输入框校验 `.apk` 直链后直接 `installApk`，方便装非 F-Droid 来源。
+- 实现：`Sources/MangoCore/FdroidCatalog.swift`（模型 + 服务）+ `Sources/Mango/Views/AppLibraryView.swift`。
 
-### 4.5 Updater（Core/Updater）
+### 4.5 Updater（Core/Updater）—— ⏸ 后置（M5b，待前置条件）
 - 集成 Sparkle；appcast.xml 由 GitHub Releases 发布流程生成。
 - 设置内可开关「自动检查更新」「预发布频道」。
+- **前置依赖（当前未满足）**：① Apple 开发者账号签名/公证；② 公开 GitHub Releases（当前 Mango 仓库仍 private，且用户明确开源偏早）。二者齐备后再接。
 
 ### 4.6 GBA Module（Core/GBA）—— 后期
 - 嵌入 libmgba 框架；Metal 渲染；ROM 列表（用户自选目录，不内置）。
 - 存档管理、快捷键、宽高比缩放。
 
-### 4.7 Mini Browser（微型内置浏览器）
-
-- 基于 `WKWebView` 的轻量浏览器模块（Core/Catalog/MiniBrowser），作为应用库的并列页签：
+### 4.7 Mini Browser（微型内置浏览器）✅ 已落地（M5a，2026-10-30）
+- 基于 `WKWebView` 的轻量浏览器模块（`Sources/Mango/Browser/`），作为应用库的并列页签：
   - 顶部地址栏：输入网址回车直达，自动补全 `https://` 前缀；前进/后退/刷新。
-  - **下载接管**：实现 `WKDownloadDelegate`，点击页面上的 `.apk` 下载链接即由应用接管下载，落盘到 `~/Library/Application Support/Mango/Downloads/`（重名自动加序号），完成后一键调起 APK Installer 安装（M4 接通）。
+  - **下载接管**：`WKDownloadDelegate` 接管页面 `.apk` 下载，落盘 `Downloads/`（重名加序号）；下载完成后 `BrowserViewModel.installDownloaded` 调 `vm.installApk([file])` 直接安装（M5a 正式接通，此前为占位提示）。
   - 安全边界：仅是通用 WebView，应用不索引、不推荐任何盗版源；用户对访问站点自负其责（与 §三 合法源原则一致）。
 
 ---
@@ -223,7 +227,8 @@ Mango/
 | M2 | VM Engine：QEMU 启动 Android-x86（HVF） | 能开机进系统 | M1，需本机实测镜像 |
 | M3 | 输入与键位映射（含 InputBridge APK） | 键盘/手柄→触摸 | M2 |
 | M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 | **✅ 已交付（2026-10-30）** |
-| M5 | 应用下载（F-Droid + 微型内置浏览器）+ 自动更新（Sparkle） | 商店 + 浏览器直下 + 更新提示 | M1 |
+| M5a | 应用下载（F-Droid 应用库 + 微型内置浏览器下载接管） | 商店列表 + 浏览器直下 + 一键安装 | M1 | **✅ 已交付（2026-10-30）** |
+| M5b | 自动更新（Sparkle） | 版本提示 + 下载安装 | M1 | ⏸ 后置：待 Apple 开发者账号签名 + 公开 GitHub Releases |
 | M6 | 性能调优与实测 | FPS 达标/降级说明 | M2–M5，需本机迭代 |
 | M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
 

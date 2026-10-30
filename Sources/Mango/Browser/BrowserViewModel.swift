@@ -15,6 +15,9 @@ final class BrowserViewModel: ObservableObject {
     /// 轻量提示（M1 阶段用文本条，后续可换 toast）
     @Published var toast: String?
 
+    /// 安装器（M5 接通 APK Installer；由 MiniBrowserScreen 注入）
+    var vm: VMProcessManager?
+
     weak var webView: WKWebView?
 
     /// 规范化输入：无 scheme 自动补 https
@@ -33,8 +36,9 @@ final class BrowserViewModel: ObservableObject {
     func goForward() { _ = webView?.goForward() }
     func reload() { webView?.reload() }
 
-    /// M4 接通 APK Installer；M1 阶段仅提示
+    /// M5 接通 APK Installer：下载完成后调起安装
     func installDownloaded(_ file: URL) {
-        toast = "APK 安装将在 M4 接通；文件已就绪：\(file.lastPathComponent)"
+        vm?.installApk([file])
+        toast = "已调起安装：\(file.lastPathComponent)"
     }
 }
