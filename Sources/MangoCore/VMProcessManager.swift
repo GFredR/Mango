@@ -363,19 +363,29 @@ final class VMProcessManager: ObservableObject {
         }
     }
 
+    /// 键位映射注入原语：把归一化坐标的指针事件经 QMP 发到 guest（M3.5 通用）。
+    /// `down` 语义同 QMPClient.pointerEvent：true=按下、false=抬起、nil=移动（保持）。
+    /// 仅模板路径可用（qmpClient 存在）；返回 false 表示通道不可用。
+    @discardableResult
+    func injectPointer(normalizedX: Double, normalizedY: Double,
+                       down: Bool?, fbWidth: Int, fbHeight: Int) -> Bool {
+        guard let qmp = qmpClient else { return false }
+        qmp.pointerEvent(x: Int(normalizedX * Double(fbWidth)),
+                         y: Int(normalizedY * Double(fbHeight)),
+                         down: down, fbWidth: fbWidth, fbHeight: fbHeight)
+        return true
+    }
+
     /// 键位映射注入：把归一化坐标的 tap 经 QMP 发到 guest（M3，主机侧直接注入）。
     /// 仅模板路径可用（qmpClient 存在）；返回 false 表示通道不可用。
     @discardableResult
     func injectTap(normalizedX: Double, normalizedY: Double,
                    fbWidth: Int, fbHeight: Int) -> Bool {
-        guard let qmp = qmpClient else { return false }
-        qmp.pointerEvent(x: Int(normalizedX * Double(fbWidth)),
-                         y: Int(normalizedY * Double(fbHeight)),
-                         down: true, fbWidth: fbWidth, fbHeight: fbHeight)
-        qmp.pointerEvent(x: Int(normalizedX * Double(fbWidth)),
-                         y: Int(normalizedY * Double(fbHeight)),
-                         down: false, fbWidth: fbWidth, fbHeight: fbHeight)
-        return true
+        let okDown = injectPointer(normalizedX: normalizedX, normalizedY: normalizedY,
+                                   down: true, fbWidth: fbWidth, fbHeight: fbHeight)
+        let okUp = injectPointer(normalizedX: normalizedX, normalizedY: normalizedY,
+                                 down: false, fbWidth: fbWidth, fbHeight: fbHeight)
+        return okDown && okUp
     }
 
     /// 在 guest 里执行命令并记录日志（串行队列保证顺序）

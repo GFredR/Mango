@@ -140,9 +140,14 @@ final class QEMUCommandBuilderTests: XCTestCase {
             bindings: [
                 Binding(source: .keyCode(12), target: .tap(x: 0.5, y: 0.9)),
                 Binding(source: .gamepadAxis(pad: "pad0", axis: "leftThumbstick"),
-                        target: .joystick(cx: 0.2, cy: 0.7, radius: 0.1)),
+                        target: .tap(x: 0.2, y: 0.7)),
                 Binding(source: .gamepadButton("A"),
                         target: .swipe(x1: 0.3, y1: 0.8, x2: 0.3, y2: 0.4, durationMs: 120))
+            ],
+            joystickBindings: [
+                JoystickBinding(name: "移动摇杆",
+                                cx: 0.15, cy: 0.8, radius: 0.12,
+                                assignments: JoystickBinding.wasdPreset)
             ]
         )
         let data = try JSONEncoder().encode(profile)

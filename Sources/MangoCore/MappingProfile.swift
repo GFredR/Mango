@@ -8,15 +8,19 @@ public struct MappingProfile: Codable, Hashable, Identifiable, Sendable {
     /// 可选：绑定到某个 App 包名，为空则为全局默认
     public var packageBound: String?
     public var bindings: [Binding]
+    /// 键盘 → 虚拟摇杆映射（M3.5）
+    public var joystickBindings: [JoystickBinding]
 
     public init(id: UUID = UUID(),
                 name: String,
                 packageBound: String? = nil,
-                bindings: [Binding] = []) {
+                bindings: [Binding] = [],
+                joystickBindings: [JoystickBinding] = []) {
         self.id = id
         self.name = name
         self.packageBound = packageBound
         self.bindings = bindings
+        self.joystickBindings = joystickBindings
     }
 }
 
@@ -27,6 +31,43 @@ public struct Binding: Codable, Hashable, Sendable {
     public init(source: InputSource, target: TouchTarget) {
         self.source = source
         self.target = target
+    }
+}
+
+/// 虚拟摇杆方向（屏幕坐标系：y 向下为正，故 up = 负 y）
+public enum JoystickDirection: String, Codable, Hashable, Sendable, CaseIterable {
+    case up, down, left, right
+}
+
+/// 键盘 → 虚拟摇杆映射（M3.5，提前自 M7）。
+/// 与「一键一目标」的 Binding 不同，摇杆是一组方向键共享一个屏幕圆形区域，
+/// 因此独立成数组，不塞进 Binding（否则无法表达多键→同一区域）。
+/// - cx/cy：摇杆中心归一化坐标（0~1，原点左上）
+/// - radius：摇杆最大偏移，归一化（按宽度计）
+/// - assignments：方向 → macOS keyCode（如 W=up, A=left…）；缺省方向不响应
+public struct JoystickBinding: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var cx: Double
+    public var cy: Double
+    public var radius: Double
+    public var assignments: [JoystickDirection: Int]
+
+    public init(id: UUID = UUID(),
+                name: String = "摇杆",
+                cx: Double = 0.15, cy: Double = 0.8, radius: Double = 0.12,
+                assignments: [JoystickDirection: Int] = [:]) {
+        self.id = id
+        self.name = name
+        self.cx = cx
+        self.cy = cy
+        self.radius = radius
+        self.assignments = assignments
+    }
+
+    /// 默认 WASD 预置（W 上 / A 左 / S 下 / D 右）
+    public static var wasdPreset: [JoystickDirection: Int] {
+        [.up: 13, .left: 0, .down: 1, .right: 2]
     }
 }
 
@@ -50,8 +91,6 @@ public enum TouchTarget: Codable, Hashable, Sendable {
     case swipe(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int)
     /// 映射为 Android 键码
     case androidKey(Int)
-    /// 摇杆：屏幕上的圆形区域，输出连续方向
-    case joystick(cx: Double, cy: Double, radius: Double)
 }
 
 /// 常用 macOS keyCode → 可读名（映射编辑器/画布标记共用）

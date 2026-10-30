@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.2（2026-10-27 更新：M1–M3a 已交付可运行，补真实架构图/流程图/时序图与实测结论）。
+> 文档状态：v0.3（2026-10-30 更新：M1–M3a 已交付；M3.5 摇杆/滑动映射闭环——键盘→虚拟摇杆持续偏移、按键→一次性滑动，已并入主机侧 QMP 注入，102 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -222,6 +222,88 @@ Mango/
 | M5 | 应用下载（F-Droid + 微型内置浏览器）+ 自动更新（Sparkle） | 商店 + 浏览器直下 + 更新提示 | M1 |
 | M6 | 性能调优与实测 | FPS 达标/降级说明 | M2–M5，需本机迭代 |
 | M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
+
+---
+
+## 八·甲、键位映射实现（M3 / M3.5）
+
+### 甲.1 架构决策：主机侧直接注入，绕开 InputBridge APK
+
+原方案（§1.2 / §八 M3）依赖 Guest 侧开源 InputBridge APK 接收键码再转触摸。
+实际落地改为 **macOS 主机侧直接经 QMP 注入指针事件**，理由：
+
+- Bliss 模板盘已确认 QMP 通道可用（`qmpClient` 存在即可注入），零 Guest 侧依赖、零权限弹窗；
+- 不依赖 InputBridge 的 SAW 悬浮窗权限（见 pitfalls 系列「Taskbar 三坑」），规避 Android 13 的 appops 二进制编码坑；
+- 帧率/延迟更好（事件不绕 Guest 进程）。
+
+> 注意：当前注入**只在 Bliss 模板路径生效**（`qmpClient != nil`）。非模板 ISO 镜像没有
+> QMP 通道，`sendPointer` 为 `nil`，映射控制器不消费按键（按键照常转 guest keysym）。
+> 这与 M2 的「鼠标=触摸」基础输入是两回事，互不影响。
+
+### 甲.2 三类目标（TouchTarget）
+
+| 目标 | 语义 | 注入序列 |
+|---|---|---|
+| `.tap(x,y)` | 单点触摸 | down(true) → down(false) |
+| `.swipe(x1,y1,x2,y2,durationMs)` | 一次性滑动手势 | down(true) → 按 duration 分步 move(nil) → down(false) |
+| `.androidKey(code)` | 映射为 Android 键码 | **暂未接**（占位，返回 false 放行 guest） |
+
+滑动插值：步数 `max(2, durationMs/16)`，每步经 `DispatchQueue.main.asyncAfter` 增量下发，
+主线程串行，避免和摇杆移动竞争。
+
+### 甲.3 摇杆（M3.5，提前自 M7）：多键共享一个屏幕圆形区域
+
+摇杆与「一键一目标」的 `Binding` 本质不同——**一组方向键共享一个圆形区域**，因此独立成
+`JoystickBinding` 数组（不塞进 `Binding`，否则无法表达多键→同一区域）。
+
+- 字段：`id` / `name` / `cx,cy`（归一化中心）/ `radius`（最大偏移，按宽度计）/ `assignments: [Direction:Int]`（方向→macOS keyCode）
+- 默认预置 WASD：`up=A? 不，W=up(13) A=left(0) S=down(1) D=right(2)`（macOS keyCode 标准布局）
+
+**运行时合成（JoystickMath 纯函数，已单测）：**
+
+1. `activeDirections(heldKeys, assignments)`：当前按住键集合 ∩ 赋值表 → 激活方向集合。
+2. `resultant(directions)`：各方向单位向量相加后归一化（W+D → 右上，模长 1；无激活 → nil）。
+
+**注入状态机（KeyMappingController.recomputeJoysticks，主线程）：**
+
+```
+对每个摇杆：
+  dirs = 激活方向
+  guard 有 vec else { 若已 down → pointer(中心, false 抬起); 标回中; continue }
+  if 未 down: pointer(中心, true)   // 仅在中心按下一次
+  pointer(中心 + vec*radius, nil)   // 移动并保持
+```
+
+- 按下一键 = 在中心 pointer down，移动到对应偏移（按住不动 = 持续同一偏移）；
+- 松开 → `heldKeys` 移除该键 → 重新合成，若所有方向释放则 pointer(false) 抬起到中心；
+- 多键组合自动出 8 方向（W+D 右上），**无需为对角单独配键**。
+
+### 甲.4 输入拦截链路
+
+```
+键盘 keyDown ─▶ VNCScreenView.keyDown ─▶ externalKeyDown(EmulatorView.handleKeyDown)
+                                          ├─ 取点模式(pendingPick/pendingJoystick)：吞掉，Esc 取消
+                                          └─ mappingController.handleKeyDown(code)
+                                                ├─ tap/swipe → 注入，return true（不转发 guest）
+                                                ├─ 摇杆方向键 → heldKeys.insert + recompute，return true
+                                                └─ 未命中 → false（转发 guest keysym）
+
+键盘 keyUp ──▶ VNCScreenView.keyUp ──▶ externalKeyUp(EmulatorView.handleKeyUp)
+                                          └─ mappingController.handleKeyUp(code)：heldKeys 移除 + recompute
+```
+
+### 甲.5 编辑器与可视化
+
+- `MappingEditorView`：绑定列表（一键一点 + 取点）、摇杆列表（中心点取点、半径滑杆、WASD 四向改键录制）；
+- 画布 `JoystickOverlay`：编辑模式常显摇杆圈 + 方向；游戏中仅在推动时显示（看得到方向反馈）；
+- 取点模式：在画布点一下即把 guest 归一化坐标写回档案中心（tap 绑定中心 / 摇杆中心）。
+
+### 甲.6 测试
+
+- `JoystickMathTests`：方向合成（W+D=右上、W+S 抵消、单方向、空集合）、step 计算边界；
+- `KeyMappingControllerTests`：tap/swipe/joystick 路由、heldKeys 增删、抬起幂等；
+- `MappingStoreTests`：`joystickBindings` 编解码往返；
+- 全量 `swift test` 通过（当前 102 项，90 原 + 12 新增）。
 
 ---
 

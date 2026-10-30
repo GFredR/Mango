@@ -106,4 +106,28 @@ final class MappingStoreTests: XCTestCase {
             XCTFail("round-trip 后 target 类型丢失")
         }
     }
+
+    func testJoystickBindingRoundTrip() {
+        var profile = MappingProfile(name: "摇杆档案")
+        var jb = JoystickBinding(name: "移动", cx: 0.2, cy: 0.7, radius: 0.15)
+        jb.assignments = [.up: 13, .left: 0, .down: 1, .right: 2]
+        profile.joystickBindings = [jb]
+        store.upsertProfile(profile)
+
+        let url = tempURL!
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, (try? Data(contentsOf: url)) == nil {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let reloaded = MappingStore(fileURL: url)
+        XCTAssertEqual(reloaded.profiles[0].joystickBindings.count, 1)
+        let r = reloaded.profiles[0].joystickBindings[0]
+        XCTAssertEqual(r.cx, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(r.cy, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(r.radius, 0.15, accuracy: 1e-9)
+        XCTAssertEqual(r.assignments[.up], 13)
+        XCTAssertEqual(r.assignments[.left], 0)
+        XCTAssertEqual(r.assignments[.down], 1)
+        XCTAssertEqual(r.assignments[.right], 2)
+    }
 }

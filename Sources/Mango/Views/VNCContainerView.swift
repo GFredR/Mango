@@ -12,6 +12,8 @@ struct VNCContainerView: NSViewRepresentable {
     var stretchToFill: Bool = false
     /// 键位映射拦截（M3），见 VNCScreenView.externalKeyDown
     var externalKeyDown: ((NSEvent) -> Bool)? = nil
+    /// 键位映射 keyUp 拦截（M3.5 摇杆：方向键松开需收回），见 VNCScreenView.externalKeyUp
+    var externalKeyUp: ((NSEvent) -> Bool)? = nil
     /// 取点模式回调（键位映射编辑器），见 VNCScreenView.onGuestTap
     var onGuestTap: ((Double, Double) -> Void)? = nil
 
@@ -21,6 +23,7 @@ struct VNCContainerView: NSViewRepresentable {
         view.isPortrait = isPortrait
         view.stretchToFill = stretchToFill
         view.externalKeyDown = externalKeyDown
+        view.externalKeyUp = externalKeyUp
         view.onGuestTap = onGuestTap
         return view
     }
@@ -30,6 +33,7 @@ struct VNCContainerView: NSViewRepresentable {
         nsView.isPortrait = isPortrait
         nsView.stretchToFill = stretchToFill
         nsView.externalKeyDown = externalKeyDown
+        nsView.externalKeyUp = externalKeyUp
         nsView.onGuestTap = onGuestTap
     }
 }
@@ -48,6 +52,8 @@ final class VNCScreenView: NSView {
     }
     /// 键位映射拦截：返回 true = 事件已被映射消费（不转发 guest keysym）
     var externalKeyDown: ((NSEvent) -> Bool)?
+    /// 键位映射 keyUp 拦截（M3.5 摇杆）：返回 true = 已被映射消费
+    var externalKeyUp: ((NSEvent) -> Bool)?
     /// 取点模式回调（键位映射编辑器）：非 nil 时 mouseDown 返回 guest 归一化坐标
     /// 并消费事件（不注入触摸）
     var onGuestTap: ((Double, Double) -> Void)?
@@ -189,6 +195,7 @@ final class VNCScreenView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
+        if let handler = externalKeyUp, handler(event) { return }
         guard let keysym = KeysymMap.keysym(keyCode: event.keyCode,
                                             characters: event.charactersIgnoringModifiers) else { return }
         client?.sendKey(keysym: keysym, down: false)

@@ -26,9 +26,12 @@ struct EmulatorView: View {
     @State private var isFullScreen = false
     /// M3 键位映射：档案仓库 / 编辑器开关 / 待取点绑定下标
     @StateObject private var mappingStore = MappingStore()
+    @StateObject private var mappingController = KeyMappingController()
     @State private var isMappingEditing = false
-    /// 待取点的绑定下标（非 nil = 画布处于取点模式）
+    /// 待取点的 tap 绑定下标（非 nil = 画布处于取点模式）
     @State private var pendingPickIndex: Int?
+    /// 待取点的摇杆中心 UUID（非 nil = 画布处于摇杆中心点取点模式）
+    @State private var pendingJoystickID: UUID?
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -86,9 +89,10 @@ struct EmulatorView: View {
                 if vncClient == nil {
                     reconnectVNC()
                 }
-            case .idle, .failed:
-                vncClient?.disconnect()
-                vncClient = nil
+        case .idle, .failed:
+            vncClient?.disconnect()
+            vncClient = nil
+            mappingController.reset()
             default:
                 break
             }
@@ -114,6 +118,8 @@ struct EmulatorView: View {
                 fetcher.reset()
             }
         }
+        .onChange(of: mappingStore.profiles) { _, _ in syncMapping() }
+        .onChange(of: mappingStore.activeProfileID) { _, _ in syncMapping() }
         .alert("虚拟机操作失败",
                isPresented: $showingError) {
             Button("好", role: .cancel) {}
@@ -134,6 +140,25 @@ struct EmulatorView: View {
         vncClient = client
         vm.installTouchInterceptor(on: client)
         client.connect(port: vm.vncHostPort)
+        // M3.5：把注入通道接到映射控制器（经 QMP，Bliss 模板路径专用）
+        mappingController.sendPointer = { [weak vm, weak client] nx, ny, down in
+            guard let vm, let client else { return }
+            let size = client.framebufferSize
+            vm.injectPointer(normalizedX: nx, normalizedY: ny, down: down,
+                            fbWidth: Int(size.width), fbHeight: Int(size.height))
+        }
+        syncMapping()
+    }
+
+    /// 把激活档案的绑定推送到映射控制器（档案切换/编辑后调用）
+    private func syncMapping() {
+        guard let id = mappingStore.activeProfileID,
+              let profile = mappingStore.profiles.first(where: { $0.id == id }) else {
+            mappingController.setProfile(bindings: [], joysticks: [])
+            return
+        }
+        mappingController.setProfile(bindings: profile.bindings,
+                                    joysticks: profile.joystickBindings)
     }
 
     // MARK: - 状态栏
@@ -233,6 +258,7 @@ struct EmulatorView: View {
                                  isPortrait: vm.isPortrait,
                                  stretchToFill: isFullScreen,
                                  externalKeyDown: handleKeyDown,
+                                 externalKeyUp: handleKeyUp,
                                  onGuestTap: handleGuestTap)
 
                 // 取点模式横幅
@@ -270,39 +296,63 @@ struct EmulatorView: View {
                         }
                     }
                 }
+
+                // 摇杆可视化：编辑模式常显，游戏中仅在推动时显示（看得到方向反馈）
+                if let id = mappingStore.activeProfileID,
+                   let profile = mappingStore.profiles.first(where: { $0.id == id }),
+                   !profile.joystickBindings.isEmpty {
+                    ForEach(profile.joystickBindings) { jb in
+                        if isMappingEditing || mappingController.joystickVectors[jb.id] != nil {
+                            JoystickOverlay(binding: jb,
+                                            vector: mappingController.joystickVectors[jb.id],
+                                            geometry: geo)
+                        }
+                    }
+                }
             }
         }
         .sheet(isPresented: $isMappingEditing) {
-            MappingEditorView(store: mappingStore) { bindingIndex in
-                pendingPickIndex = bindingIndex
-                isMappingEditing = false // 关编辑器，进画布取点
-            }
+            MappingEditorView(store: mappingStore,
+                             onRequestPick: { bindingIndex in
+                                 pendingPickIndex = bindingIndex
+                                 isMappingEditing = false // 关编辑器，进画布取点
+                             },
+                             onRequestJoystickPick: { jid in
+                                 pendingJoystickID = jid
+                                 isMappingEditing = false // 关编辑器，进画布取中心点
+                             })
         }
     }
 
-    /// 键位映射拦截：命中激活档案绑定 → QMP 注入 tap；取点模式下 Esc = 取消
+    /// 键位映射拦截：命中激活档案绑定 → QMP 注入（tap/swipe/joystick）；
+    /// 取点模式下吞掉所有键（Esc 取消）。
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        if pendingPickIndex != nil {
-            if event.keyCode == 53 { pendingPickIndex = nil }
+        if pendingPickIndex != nil || pendingJoystickID != nil {
+            if event.keyCode == 53 { pendingPickIndex = nil; pendingJoystickID = nil }
             return true
         }
-        guard let binding = mappingStore.binding(forKeyCode: Int(event.keyCode)),
-              let client = vncClient else { return false }
-        let size = client.framebufferSize
-        if case .tap(let x, let y) = binding.target {
-            return vm.injectTap(normalizedX: x, normalizedY: y,
-                                fbWidth: Int(size.width), fbHeight: Int(size.height))
-        }
-        return false
+        return mappingController.handleKeyDown(Int(event.keyCode))
     }
 
-    /// 取点回调：把 guest 归一化坐标写回待编辑绑定，重开编辑器
+    /// 键位映射 keyUp 拦截：摇杆方向键松开时收回偏移
+    private func handleKeyUp(_ event: NSEvent) -> Bool {
+        return mappingController.handleKeyUp(Int(event.keyCode))
+    }
+
+    /// 取点回调：把 guest 归一化坐标写回（tap 绑定中心点 / 摇杆中心点），重开编辑器
     private func handleGuestTap(_ nx: Double, _ ny: Double) {
-        defer { pendingPickIndex = nil }
-        guard let idx = pendingPickIndex,
-              let id = mappingStore.activeProfileID,
-              var profile = mappingStore.profiles.first(where: { $0.id == id }),
-              idx < profile.bindings.count else { return }
+        defer { pendingPickIndex = nil; pendingJoystickID = nil }
+        guard let id = mappingStore.activeProfileID,
+              var profile = mappingStore.profiles.first(where: { $0.id == id }) else { return }
+        if let jid = pendingJoystickID,
+           let idx = profile.joystickBindings.firstIndex(where: { $0.id == jid }) {
+            profile.joystickBindings[idx].cx = nx
+            profile.joystickBindings[idx].cy = ny
+            mappingStore.upsertProfile(profile)
+            isMappingEditing = true
+            return
+        }
+        guard let idx = pendingPickIndex, idx < profile.bindings.count else { return }
         profile.bindings[idx].target = .tap(x: nx, y: ny)
         mappingStore.upsertProfile(profile)
         isMappingEditing = true
@@ -401,7 +451,7 @@ struct EmulatorView: View {
             if vm.isInstalling {
                 return "首次启动正在把系统安装到虚拟磁盘（一次性，约 3-5 分钟）。\n完成后会自动重启进入系统，之后数据会一直保留。"
             }
-            return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射编辑器将在 M3.5 接入。"
+            return "画面经 VNC 实时内嵌（端口动态分配）。鼠标=触摸，键盘=实体按键。\n键位映射已支持：点按 / 滑动 / 虚拟摇杆（WASD 连续偏移）。"
         }
         return "选择引导介质后点「启动」。\n没有镜像？在「浏览器」页签下载 ISO，或点 + 导入本地文件。"
     }
