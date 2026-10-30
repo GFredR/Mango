@@ -10,7 +10,8 @@ final class MappingStoreTests: XCTestCase {
     override func setUp() async throws {
         tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("mango-mapping-test-\(UUID().uuidString).json")
-        store = MappingStore(fileURL: tempURL)
+        // 显式临时 URL 关闭播种，保持既有用例「空店」前提不变
+        store = MappingStore(fileURL: tempURL, seedDefaultIfEmpty: false)
     }
 
     override func tearDown() async throws {
@@ -20,6 +21,20 @@ final class MappingStoreTests: XCTestCase {
     func testEmptyStoreReturnsNoBinding() {
         XCTAssertNil(store.binding(forKeyCode: 13))
         XCTAssertTrue(store.profiles.isEmpty)
+    }
+
+    /// 首次启动（默认路径）应播种含 WASD 摇杆的默认档案并激活，使 M3.5 开箱即用
+    func testFreshStoreSeedsWASDJoystickDefault() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mango-seed-test-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let seeded = MappingStore(fileURL: url, seedDefaultIfEmpty: true)
+        XCTAssertEqual(seeded.profiles.count, 1, "首次启动播种默认档案")
+        let def = seeded.profiles[0]
+        XCTAssertEqual(def.joystickBindings.count, 1, "含一个默认摇杆")
+        XCTAssertEqual(def.joystickBindings[0].assignments, JoystickBinding.wasdPreset,
+                       "默认摇杆使用 WASD 预置（W 上 / A 左 / S 下 / D 右）")
+        XCTAssertNotNil(seeded.activeProfileID, "默认档案自动激活")
     }
 
     func testUpsertAddsAndUpdates() {

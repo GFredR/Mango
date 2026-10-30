@@ -10,15 +10,21 @@ public final class MappingStore: ObservableObject {
     @Published public var activeProfileID: UUID?
 
     private let fileURL: URL
+    private let seedDefaultIfEmpty: Bool
     private let queue = DispatchQueue(label: "mango.mappingstore")
 
-    public init(fileURL: URL? = nil) {
+    /// - Parameters:
+    ///   - fileURL: 持久化文件位置；缺省走 AppPaths 默认路径（生产）
+    ///   - seedDefaultIfEmpty: 首次启动且无任何档案时，是否自动播种含 WASD 摇杆的默认档案。
+    ///     测试传显式临时 URL 时置 false，避免与生产播种行为耦合。
+    public init(fileURL: URL? = nil, seedDefaultIfEmpty: Bool = true) {
         if let fileURL {
             self.fileURL = fileURL
         } else {
             self.fileURL = AppPaths.baseDirectory
                 .appendingPathComponent("mappings.json")
         }
+        self.seedDefaultIfEmpty = seedDefaultIfEmpty
         load()
     }
 
@@ -51,11 +57,35 @@ public final class MappingStore: ObservableObject {
     // MARK: - 持久化（原子写）
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([MappingProfile].self, from: data) else {
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([MappingProfile].self, from: data),
+           !decoded.isEmpty {
+            profiles = decoded
+        } else if seedDefaultIfEmpty {
+            // 首次启动（或无有效档案）：播种含 WASD 摇杆的默认档案并激活，
+            // 让 M3.5 的「键盘→虚拟摇杆」开箱即用（否则 activeProfileID 为 nil，映射整体关闭）。
+            let `default` = Self.makeDefaultProfile()
+            profiles = [`default`]
+            activeProfileID = `default`.id
+            save()
             return
         }
-        profiles = decoded
+        if activeProfileID == nil {
+            activeProfileID = profiles.first?.id
+        }
+    }
+
+    /// 默认档案：一个 WASD 预置的左摇杆（W 上 / A 左 / S 下 / D 右），中心偏左下、半径适中。
+    private static func makeDefaultProfile() -> MappingProfile {
+        let joystick = JoystickBinding(
+            name: "左摇杆 (WASD)",
+            cx: 0.15, cy: 0.8, radius: 0.12,
+            assignments: JoystickBinding.wasdPreset
+        )
+        return MappingProfile(
+            name: "默认（WASD 摇杆）",
+            joystickBindings: [joystick]
+        )
     }
 
     private func save() {
