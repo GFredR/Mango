@@ -72,6 +72,11 @@ public final class MappingStore: ObservableObject {
         return nil
     }
 
+    /// 全局默认档案（未绑定任何应用、且排在最前的那个）。UI 用来提示「这个档案对所有应用生效」。
+    public var globalDefaultProfileID: UUID? {
+        profiles.first(where: { $0.packageBound == nil })?.id
+    }
+
     public func deleteProfile(id: UUID) {
         profiles.removeAll { $0.id == id }
         if activeProfileID == id { activeProfileID = profiles.first?.id }
@@ -86,11 +91,13 @@ public final class MappingStore: ObservableObject {
            !decoded.isEmpty {
             profiles = decoded
         } else if seedDefaultIfEmpty {
-            // 首次启动（或无有效档案）：播种含 WASD 摇杆的默认档案并激活，
-            // 让 M3.5 的「键盘→虚拟摇杆」开箱即用（否则 activeProfileID 为 nil，映射整体关闭）。
-            let `default` = Self.makeDefaultProfile()
-            profiles = [`default`]
-            activeProfileID = `default`.id
+            // 首次启动（或无有效档案）：播种两个档案，对应「按应用开关摇杆」的默认心智模型——
+            // · 日常（无摇杆）：全局默认（packageBound==nil 且排在最前），所有未绑定应用都走它；
+            // · 游戏摇杆（WASD）：带左摇杆，但不绑定任何应用 → 不会自动启用，需用户在前台游戏里一键绑定。
+            let daily = MappingProfile(name: "日常（无摇杆）")
+            let game = Self.makeGameJoystickProfile()
+            profiles = [daily, game]
+            activeProfileID = daily.id
             save()
             return
         }
@@ -99,15 +106,17 @@ public final class MappingStore: ObservableObject {
         }
     }
 
-    /// 默认档案：一个 WASD 预置的左摇杆（W 上 / A 左 / S 下 / D 右），中心偏左下、半径适中。
-    private static func makeDefaultProfile() -> MappingProfile {
+    /// 游戏摇杆档案：一个 WASD 预置的左摇杆（W 上 / A 左 / S 下 / D 右），中心偏左下、半径适中。
+    /// 注意：此档案不绑定任何应用（packageBound==nil 但排在全局默认之后），
+    /// 必须用户在前台游戏里一键绑定后才会自动启用——对应「按应用开关摇杆」诉求。
+    private static func makeGameJoystickProfile() -> MappingProfile {
         let joystick = JoystickBinding(
             name: "左摇杆 (WASD)",
             cx: 0.15, cy: 0.8, radius: 0.12,
             assignments: JoystickBinding.wasdPreset
         )
         return MappingProfile(
-            name: "默认（WASD 摇杆）",
+            name: "游戏摇杆（WASD）",
             joystickBindings: [joystick]
         )
     }

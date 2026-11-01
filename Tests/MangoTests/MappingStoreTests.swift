@@ -23,17 +23,24 @@ final class MappingStoreTests: XCTestCase {
         XCTAssertTrue(store.profiles.isEmpty)
     }
 
-    /// 首次启动（默认路径）应播种含 WASD 摇杆的默认档案并激活，使 M3.5 开箱即用
-    func testFreshStoreSeedsWASDJoystickDefault() {
+    /// 首次启动（默认路径）应播种两个档案：日常（无摇杆，全局默认）+ 游戏摇杆（WASD，待绑定）
+    func testFreshStoreSeedsTwoProfiles() {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("mango-seed-test-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         let seeded = MappingStore(fileURL: url, seedDefaultIfEmpty: true)
-        XCTAssertEqual(seeded.profiles.count, 1, "首次启动播种默认档案")
-        let def = seeded.profiles[0]
-        XCTAssertEqual(def.joystickBindings.count, 1, "含一个默认摇杆")
-        XCTAssertEqual(def.joystickBindings[0].assignments, JoystickBinding.wasdPreset,
+        XCTAssertEqual(seeded.profiles.count, 2, "首次启动播种两个档案")
+        let daily = seeded.profiles[0]
+        let game = seeded.profiles[1]
+        XCTAssertEqual(daily.name, "日常（无摇杆）")
+        XCTAssertTrue(daily.joystickBindings.isEmpty, "日常档案无摇杆")
+        XCTAssertNil(daily.packageBound, "日常 = 全局默认（未绑定）")
+        XCTAssertEqual(seeded.globalDefaultProfileID, daily.id, "全局默认是日常档案")
+        XCTAssertEqual(game.name, "游戏摇杆（WASD）")
+        XCTAssertEqual(game.joystickBindings.count, 1, "游戏档案含一个默认摇杆")
+        XCTAssertEqual(game.joystickBindings[0].assignments, JoystickBinding.wasdPreset,
                        "默认摇杆使用 WASD 预置（W 上 / A 左 / S 下 / D 右）")
+        XCTAssertNil(game.packageBound, "游戏档案初始未绑定（需用户一键绑定后才自动启用）")
         XCTAssertNotNil(seeded.activeProfileID, "默认档案自动激活")
     }
 
@@ -135,6 +142,20 @@ final class MappingStoreTests: XCTestCase {
         XCTAssertEqual(store.profileID(forForegroundPackage: "com.other.app"), global.id)
         // 3) 桌面/Launcher（nil）→ 全局默认
         XCTAssertEqual(store.profileID(forForegroundPackage: nil), global.id)
+    }
+
+    func testGlobalDefaultProfileIDIsFirstUnbound() {
+        // 全部绑定 → 无全局默认
+        var a = MappingProfile(name: "A", packageBound: "com.a")
+        store.upsertProfile(a)
+        var b = MappingProfile(name: "B", packageBound: "com.b")
+        store.upsertProfile(b)
+        XCTAssertNil(store.globalDefaultProfileID, "全绑定时无全局默认")
+
+        // 新增一个未绑定档案（排在最前）→ 成为全局默认
+        var global = MappingProfile(name: "全局默认")
+        store.upsertProfile(global)
+        XCTAssertEqual(store.globalDefaultProfileID, global.id)
     }
 
     func testProfileIDNoMatchWhenAllBound() {

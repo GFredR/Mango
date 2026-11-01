@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.7（2026-11-01 更新：M1–M5a 已交付；M6 性能观测代码侧已落地（FPS 浮层 + 降级横幅）；**M6 闭环补完：按应用自动切换映射**——档案级 `packageBound` 绑定 + adb 前台包名探测（`parseForegroundPackage` 纯函数）+ `EmulatorView` 1.5s 轮询自动切换 + 映射总开关；124 测试全绿）。
+> 文档状态：v0.8（2026-11-01 更新：M1–M5a 已交付；M6 性能观测代码侧已落地（FPS 浮层 + 降级横幅）；**M6 闭环补完：按应用自动切换映射（易用优先）**——零手填一键绑定（编辑器自带前台轮询）+ 双档案默认（日常无摇杆全局 / 游戏摇杆待绑定）+ 状态行一目了然 + adb 前台包名探测 + `EmulatorView` 1.5s 轮询自动切换 + 映射总开关；125 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -169,8 +169,11 @@ flowchart TD
 - **本机实测仍是闭环短板**：量化具体帧率、寻找可行 virgl 构建路径，必须由用户在自有 Mac 上跑真 Bliss + 真手游完成（沙箱无真实 GPU/游戏，AI 推不动）。
 
 ### 4.9 按应用自动切换映射（M3.5 续 / M6 闭环，2026-11-01）
-满足「在不同应用可选择开启/关闭摇杆」：映射档案早有 `packageBound` 字段，此前只持久化、未被消费，本次接通。
-- **档案级绑定**：`MappingEditorView` 每个档案可填「绑定包名」（留空=全局默认）。`MappingStore.profileID(forForegroundPackage:)` 解析：精确匹配 `packageBound` → 回退全局默认（`packageBound == nil`）→ 全是包名绑定且无匹配则 `nil`（映射关闭）。大小写不敏感。
+满足「在不同应用可选择开启/关闭摇杆」，且**以易用为第一原则——全程无需手填包名**：
+- **零手填绑定**：`MappingEditorView` 打开时**自带实时前台轮询**（`LiveForeground` 持有者 + 编辑器内 1.5s 定时器，复用 `AdbChannel.foregroundPackage`）。界面显示「当前前台应用：<包名>」+ 一键「绑定到这个应用」按钮；在游戏里打开点一下即绑，退出游戏回桌面时按钮提示「在游戏里打开后再点」。手动输包名降级为「高级」折叠项，普通用户永不接触。
+- **状态一目了然**：每档案有 `statusLine` 说明——全局默认（橙色「所有应用都走它」）/ 已绑定（绿色「仅在 <包名> 前台启用」）/ 未绑定（灰色「不会自动启用，请绑定」）；当前生效档案带「当前生效」绿标。
+- **开箱即「按应用开关」**：首次启动播种**两个**档案——「日常（无摇杆）」作为全局默认（无摇杆）+「游戏摇杆（WASD）」带默认左摇杆但**初始不绑定任何应用**，故开箱即「非游戏不摇杆」；用户只需在目标游戏里一键绑定「游戏摇杆」档案即可。旧有单档案数据不迁移，保持原行为。
+- **解析规则**：`MappingStore.profileID(forForegroundPackage:)` 精确匹配 `packageBound` → 回退全局默认（`packageBound == nil`，即 `globalDefaultProfileID`）→ 全是包名绑定且无匹配则 `nil`（映射关闭）。大小写不敏感。
 - **前台包名探测**：`AdbChannel.foregroundPackage(port:)` 经 `dumpsys window/activity` 取前台包名，纯函数 `parseForegroundPackage(from:)` 解析（覆盖 `mCurrentFocus` / `mFocusedApp` / `mResumedActivity`，单位测试覆盖）。
 - **自动切换**：`EmulatorView` 在 VM 运行时每 1.5s 轮询前台包名（后台跑 adb，结果回主线程改 `activeProfileID`），触发既有 `syncMapping()` 重推绑定——进游戏自动启用其摇杆档案，退到桌面/其它 App 自动回全局默认。adb 异常时保留当前档案不强行切换。
 - **总开关**：编辑器头部「映射总开关」绑定 `MappingStore.mappingEnabled`（UserDefaults 持久化）。关 → 所有映射停用，WASD 退回普通按键转发；`syncMapping()` 据此清空控制器。

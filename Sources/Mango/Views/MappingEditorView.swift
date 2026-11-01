@@ -5,6 +5,8 @@ import SwiftUI
 /// 取点流程：点「取点」→ 关闭 sheet → 主画布进取点模式 → 点画布回填坐标。
 struct MappingEditorView: View {
     @ObservedObject var store: MappingStore
+    /// 由 EmulatorView 注入：VM 引用（判断运行中、取 adb 端口）
+    let vm: VMProcessManager
     /// 正在编辑的档案（sheet 生命周期内的草稿，改动即时 upsert）
     @State private var draft: MappingProfile?
     /// 录制中的 tap/swipe 绑定下标（nil = 未录制）
@@ -12,6 +14,10 @@ struct MappingEditorView: View {
     /// 录制中的摇杆方向键（nil = 未录制）
     @State private var recordingJoystick: (UUID, JoystickDirection)?
     @State private var eventMonitor: Any?
+    /// 实时前台包名（编辑器自行轮询 adb；nil=桌面/无应用/未运行）
+    @StateObject private var live = LiveForeground()
+    /// 前台轮询定时器（仅编辑器打开时运行）
+    @State private var liveTimer: DispatchSourceTimer?
 
     /// 回调：请求进入 tap 取点模式
     var onRequestPick: ((Int) -> Void)?
@@ -39,8 +45,9 @@ struct MappingEditorView: View {
         .frame(width: 480, height: 460)
         .onAppear {
             if draft == nil { draft = store.profiles.first }
+            startLiveWatcher()
         }
-        .onDisappear { stopRecording() }
+        .onDisappear { stopRecording(); stopLiveWatcher() }
     }
 
     private var header: some View {
@@ -76,12 +83,12 @@ struct MappingEditorView: View {
         }
     }
 
-    // MARK: - 应用绑定（按应用自动切换）
+    // MARK: - 应用绑定（按应用自动切换，零包名手填）
 
     @ViewBuilder
     private var packageSection: some View {
         if let draft {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("当前档案：\(draft.name)").font(.subheadline.bold())
                     Spacer()
@@ -90,14 +97,98 @@ struct MappingEditorView: View {
                             .font(.caption).foregroundStyle(.green)
                     }
                 }
-                TextField("绑定包名（可选），如 com.miHoYo.GenshinImpact",
-                          text: packageBinding())
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                Text("留空 = 全局默认（任何未绑定应用都走它）；填写后仅当该应用在前台时才自动启用本档案。")
-                    .font(.caption).foregroundStyle(.secondary)
+                statusLine(draft)
+
+                if vm.status == .running {
+                    // 实时前台应用 + 一键绑定
+                    HStack(spacing: 6) {
+                        Image(systemName: "app.fill").foregroundStyle(.secondary)
+                        Text("当前前台应用：").foregroundStyle(.secondary)
+                        if let pkg = live.package {
+                            Text(pkg)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.blue)
+                                .textSelection(.enabled)
+                        } else {
+                            Text("桌面 / 无应用").foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.caption)
+
+                    if let pkg = live.package {
+                        Button {
+                            bindTo(pkg)
+                        } label: {
+                            Label("绑定到这个应用", systemImage: "link")
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Text("在游戏里打开后，这里会显示它的名字，点「绑定到这个应用」即可（无需手填包名）。")
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Label("先启动虚拟机、在目标游戏里打开，再回来点「绑定到这个应用」。",
+                          systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // 已绑定时的管理
+                if let bound = draft.packageBound {
+                    HStack(spacing: 8) {
+                        Label("已绑定", systemImage: "link")
+                            .font(.caption).foregroundStyle(.green)
+                        Text(bound)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer()
+                        if vm.status == .running {
+                            Button("改绑当前应用") {
+                                if let p = live.package { bindTo(p) }
+                            }
+                            .controlSize(.small)
+                        }
+                        Button("解绑", role: .destructive) { bindTo(nil) }
+                            .controlSize(.small)
+                    }
+                }
+
+                DisclosureGroup("高级：手动输入包名") {
+                    TextField("如 com.miHoYo.GenshinImpact", text: packageBinding())
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                }
+                .font(.caption)
             }
             .padding(.horizontal, 14)
+        }
+    }
+
+    private func bindTo(_ pkg: String?) {
+        guard var p = draft else { return }
+        p.packageBound = pkg
+        draft = p
+        store.upsertProfile(p)
+    }
+
+    @ViewBuilder
+    private func statusLine(_ p: MappingProfile) -> some View {
+        if let bound = p.packageBound {
+            Label("仅在「\(bound)」前台时启用本档案（含摇杆）。", systemImage: "app")
+                .font(.caption).foregroundStyle(.green)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if store.globalDefaultProfileID == p.id {
+            Label("全局默认：所有应用都走这个档案。想只在游戏里用摇杆？给「游戏摇杆（WASD）」绑定应用即可。",
+                  systemImage: "globe")
+                .font(.caption).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Label("未绑定：本档案不会自动启用，请点上方「绑定到这个应用」。",
+                  systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -335,6 +426,33 @@ struct MappingEditorView: View {
         recordingJoystick = nil
     }
 
+    // MARK: - 实时前台包名轮询（供一键绑定，零手填）
+
+    private func startLiveWatcher() {
+        guard liveTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.5)
+        timer.setEventHandler { [weak vm, weak live] in
+            guard let vm, let live, vm.status == .running, vm.adbHostPort != 0 else { return }
+            let port = vm.adbHostPort
+            DispatchQueue.global(qos: .utility).async {
+                _ = AdbChannel.connect(port: port)
+                let pkg: String? = switch AdbChannel.foregroundPackage(port: port) {
+                case .success(let p): p
+                case .failure: nil
+                }
+                DispatchQueue.main.async { live.package = pkg }
+            }
+        }
+        timer.resume()
+        liveTimer = timer
+    }
+
+    private func stopLiveWatcher() {
+        liveTimer?.cancel()
+        liveTimer = nil
+    }
+
     // MARK: - 标签
 
     private func keyLabel(_ source: InputSource) -> String {
@@ -361,4 +479,10 @@ struct MappingEditorView: View {
         case .right: return "右"
         }
     }
+}
+
+/// 编辑器内实时前台包名持有者（引用类型，便于定时器跨上下文更新 @Published）。
+@MainActor
+private final class LiveForeground: ObservableObject {
+    @Published var package: String?
 }

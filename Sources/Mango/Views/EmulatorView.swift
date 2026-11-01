@@ -436,6 +436,7 @@ struct EmulatorView: View {
         }
         .sheet(isPresented: $isMappingEditing) {
             MappingEditorView(store: mappingStore,
+                             vm: vm,
                              onRequestPick: { bindingIndex in
                                  pendingPickIndex = bindingIndex
                                  isMappingEditing = false // 关编辑器，进画布取点
