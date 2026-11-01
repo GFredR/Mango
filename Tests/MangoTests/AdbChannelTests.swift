@@ -26,4 +26,36 @@ final class AdbChannelTests: XCTestCase {
             XCTAssertFalse(error.localizedDescription.isEmpty)
         }
     }
+
+    // MARK: - 前台包名解析
+
+    func testParseForegroundFromCurrentFocus() {
+        let text = "  mCurrentFocus=Window{1c2b3c4 u0 com.example.game/com.example.game.MainActivity}"
+        XCTAssertEqual(AdbChannel.parseForegroundPackage(from: text), "com.example.game")
+    }
+
+    func testParseForegroundFromResumedActivity() {
+        let text = "    mResumedActivity: ActivityRecord{... com.android.launcher3/.Launcher}"
+        XCTAssertEqual(AdbChannel.parseForegroundPackage(from: text), "com.android.launcher3")
+    }
+
+    func testParseForegroundFromFocusedApp() {
+        let text = "  mFocusedApp=AppWindowToken{... ActivityRecord{... com.miHoYo.GenshinImpact/.MainActivity}}"
+        XCTAssertEqual(AdbChannel.parseForegroundPackage(from: text), "com.miHoYo.GenshinImpact")
+    }
+
+    func testParseForegroundNone() {
+        let text = "dumpsys window windows\n  mCurrentFocus=null\n  (no activities)"
+        XCTAssertNil(AdbChannel.parseForegroundPackage(from: text))
+    }
+
+    func testParseForegroundIgnoresNonPackageTokens() {
+        // 真实 dumpsys 里还有 Window/Stack 等点分标识，必须跳过、只取真正的应用包名
+        let text = """
+        Stack #0:
+          Task id #12
+            ActivityRecord{... com.example.game/.MainActivity} ...
+        """
+        XCTAssertEqual(AdbChannel.parseForegroundPackage(from: text), "com.example.game")
+    }
 }

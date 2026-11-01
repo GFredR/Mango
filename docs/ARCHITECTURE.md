@@ -3,7 +3,7 @@
 > 工作代号 **Mango**（可随时改名）。这是一份**自包含、可被陌生 AI 无上下文直接执行**的架构文档。
 > 目标读者：接手实现的工程师 / 未来的 AI 子代理。读完应能在不知道任何背景的情况下开工。
 >
-> 文档状态：v0.6（2026-10-30 更新：M1–M5a 已交付；**M6 性能观测代码侧已落地**——VNCClient 滑动窗口帧率统计（纯函数可单测）+ 画布 FPS 浮层（设置可开关）+ virgl 不可用时的降级说明横幅（本就自动降级，现补 UI 可见）；本机帧率实测仍待用户在自有 Mac 上迭代；117 测试全绿）。
+> 文档状态：v0.7（2026-11-01 更新：M1–M5a 已交付；M6 性能观测代码侧已落地（FPS 浮层 + 降级横幅）；**M6 闭环补完：按应用自动切换映射**——档案级 `packageBound` 绑定 + adb 前台包名探测（`parseForegroundPackage` 纯函数）+ `EmulatorView` 1.5s 轮询自动切换 + 映射总开关；124 测试全绿）。
 > 范围边界：性能硬核部分（游戏帧率）必须由用户在自有 Mac 上迭代验证。
 
 ---
@@ -168,6 +168,14 @@ flowchart TD
 - **降级说明横幅**：后端能力探测（`VMProcessManager.effectiveBackend` + `displayHelpOutput`）本就存在——virgl 需要 QEMU 构建带 `egl-headless`，缺则自动落到软件渲染（`nomodeset` 内核参数已落实于 `ISOBootAssets`）。M6 补上 **UI 可见性**：降级时 `graphicsDegraded=true` 并带中文说明，画布顶部弹横幅提示「3D 手游帧率受限，界面/2D 不受影响」，可手动关闭。
 - **本机实测仍是闭环短板**：量化具体帧率、寻找可行 virgl 构建路径，必须由用户在自有 Mac 上跑真 Bliss + 真手游完成（沙箱无真实 GPU/游戏，AI 推不动）。
 
+### 4.9 按应用自动切换映射（M3.5 续 / M6 闭环，2026-11-01）
+满足「在不同应用可选择开启/关闭摇杆」：映射档案早有 `packageBound` 字段，此前只持久化、未被消费，本次接通。
+- **档案级绑定**：`MappingEditorView` 每个档案可填「绑定包名」（留空=全局默认）。`MappingStore.profileID(forForegroundPackage:)` 解析：精确匹配 `packageBound` → 回退全局默认（`packageBound == nil`）→ 全是包名绑定且无匹配则 `nil`（映射关闭）。大小写不敏感。
+- **前台包名探测**：`AdbChannel.foregroundPackage(port:)` 经 `dumpsys window/activity` 取前台包名，纯函数 `parseForegroundPackage(from:)` 解析（覆盖 `mCurrentFocus` / `mFocusedApp` / `mResumedActivity`，单位测试覆盖）。
+- **自动切换**：`EmulatorView` 在 VM 运行时每 1.5s 轮询前台包名（后台跑 adb，结果回主线程改 `activeProfileID`），触发既有 `syncMapping()` 重推绑定——进游戏自动启用其摇杆档案，退到桌面/其它 App 自动回全局默认。adb 异常时保留当前档案不强行切换。
+- **总开关**：编辑器头部「映射总开关」绑定 `MappingStore.mappingEnabled`（UserDefaults 持久化）。关 → 所有映射停用，WASD 退回普通按键转发；`syncMapping()` 据此清空控制器。
+- **约束**：前台探测依赖 adb 连通（Bliss 模板路径、VM 运行中）；VM 停止/视图消失即停轮询。
+
 ---
 
 ---
@@ -235,7 +243,7 @@ Mango/
 | M4 | APK 安装 + 横竖屏切换 | 拖拽装、一键转 | M2 | **✅ 已交付（2026-10-30）** |
 | M5a | 应用下载（F-Droid 应用库 + 微型内置浏览器下载接管） | 商店列表 + 浏览器直下 + 一键安装 | M1 | **✅ 已交付（2026-10-30）** |
 | M5b | 自动更新（Sparkle） | 版本提示 + 下载安装 | M1 | ⏸ 后置：待 Apple 开发者账号签名 + 公开 GitHub Releases |
-| M6 | 性能调优与实测 | FPS 浮层+降级横幅（代码侧已落地）；本机帧率实测待用户迭代 | M2–M5，需本机迭代 | **🟡 代码侧已交付（2026-10-30）；本机实测待用户** |
+| M6 | 性能调优与实测 | FPS 浮层+降级横幅+按应用自动切换映射 | M2–M5，需本机迭代 | **🟢 代码侧已交付（2026-11-01）；本机帧率实测待用户** |
 | M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
 
 ---

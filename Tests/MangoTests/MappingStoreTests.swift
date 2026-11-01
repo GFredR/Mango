@@ -122,6 +122,31 @@ final class MappingStoreTests: XCTestCase {
         }
     }
 
+    /// 按前台包名解析应激活档案：精确匹配 → 全局默认(packageBound==nil) → 全绑定无匹配则 nil
+    func testProfileIDForForegroundPackage() {
+        var global = MappingProfile(name: "全局默认")
+        store.upsertProfile(global)
+        var game = MappingProfile(name: "游戏", packageBound: "com.example.game")
+        store.upsertProfile(game)
+
+        // 1) 精确匹配（大小写不敏感）
+        XCTAssertEqual(store.profileID(forForegroundPackage: "com.example.GAME"), game.id)
+        // 2) 无匹配 → 回退全局默认
+        XCTAssertEqual(store.profileID(forForegroundPackage: "com.other.app"), global.id)
+        // 3) 桌面/Launcher（nil）→ 全局默认
+        XCTAssertEqual(store.profileID(forForegroundPackage: nil), global.id)
+    }
+
+    func testProfileIDNoMatchWhenAllBound() {
+        // 全是包名绑定且无匹配 → 映射关闭（nil），不强行激活任意档案
+        var a = MappingProfile(name: "A", packageBound: "com.a")
+        store.upsertProfile(a)
+        var b = MappingProfile(name: "B", packageBound: "com.b")
+        store.upsertProfile(b)
+        XCTAssertNil(store.profileID(forForegroundPackage: "com.c"))
+        XCTAssertEqual(store.profileID(forForegroundPackage: "com.a"), a.id)
+    }
+
     func testJoystickBindingRoundTrip() {
         var profile = MappingProfile(name: "摇杆档案")
         var jb = JoystickBinding(name: "移动", cx: 0.2, cy: 0.7, radius: 0.15)

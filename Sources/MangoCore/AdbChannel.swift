@@ -5,7 +5,7 @@ import Foundation
 /// 为什么不串口：Bliss 的 init 不再把 console shell 挂到 ttyS0（实测串口命令全部进空管道），
 /// 而 adb 经 QEMU hostfwd 天然可用（模板路径启动即通，guest 内 adbd 默认监听 5555）。
 /// 走 adb 二进制（Process）而非自实现协议：adb 定位策略与 QemuLocator 同款（常见路径扫描）。
-enum AdbChannel {
+public enum AdbChannel {
     /// 常见安装位置的 adb 二进制探测（用户装过 Android SDK / brew 即可命中）
     static func locateBinary() -> String? {
         let candidates = [
@@ -69,6 +69,42 @@ enum AdbChannel {
     static func shell(port: UInt16, command: String, timeout: TimeInterval = 20) -> Result<String, AdbError> {
         guard let adb = locateBinary() else { return .failure(.binaryNotFound) }
         return run([adb, "-s", "127.0.0.1:\(port)", "shell", command], timeout: timeout)
+    }
+
+    /// 查询 guest 当前前台应用包名（用于按应用自动切换映射档案）。
+    /// - 成功但解析不到包名（如停留在桌面/Launcher）返回 `.success(nil)`。
+    /// - adb 不可达/命令失败返回 `.failure`，调用方应保留当前档案、不强行切换。
+    static func foregroundPackage(port: UInt16, timeout: TimeInterval = 8) -> Result<String?, AdbError> {
+        // 同时取窗口焦点与 resumed activity，覆盖不同 Android 版本的字段差异
+        let command = "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys activity activities | grep -E 'mResumedActivity'"
+        switch shell(port: port, command: command, timeout: timeout) {
+        case .failure(let e):
+            return .failure(e)
+        case .success(let output):
+            return .success(parseForegroundPackage(from: output))
+        }
+    }
+
+    /// 从 dumpsys 输出中解析包名（纯函数，便于单测）。
+    /// 优先匹配「包名/Activity」形式（`/` 自然终止包名）；退而求其次取首个点分包名。
+    static func parseForegroundPackage(from text: String) -> String? {
+        if let m = firstMatch(#"([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)/"#, in: text) {
+            return m
+        }
+        if let m = firstMatch(#"([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)"#, in: text) {
+            // 去掉可能混入的 Activity 类名（首个 / 之后部分）
+            return m.split(separator: "/").first.map(String.init) ?? m
+        }
+        return nil
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let nsrange = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: nsrange),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
     }
 
     /// 安装 APK：直接吃本机 apk 绝对路径（adb 从宿主侧 push 进 guest）。

@@ -8,6 +8,12 @@ public final class MappingStore: ObservableObject {
     @Published public private(set) var profiles: [MappingProfile] = []
     /// 激活档案（nil = 不启用映射，按键全部走普通 keysym 转发）
     @Published public var activeProfileID: UUID?
+    /// 映射总开关（默认开）。关 → 所有映射停用，WASD 等退回普通按键转发。
+    /// 持久化到 UserDefaults，避免与档案 JSON 混在一起。
+    @Published public var mappingEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(mappingEnabled, forKey: Self.enabledKey) }
+    }
+    private static let enabledKey = "mango.mapping.enabled"
 
     private let fileURL: URL
     private let seedDefaultIfEmpty: Bool
@@ -25,6 +31,7 @@ public final class MappingStore: ObservableObject {
                 .appendingPathComponent("mappings.json")
         }
         self.seedDefaultIfEmpty = seedDefaultIfEmpty
+        self.mappingEnabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
         load()
     }
 
@@ -46,6 +53,23 @@ public final class MappingStore: ObservableObject {
         }
         if activeProfileID == nil { activeProfileID = profile.id }
         save()
+    }
+
+    /// 按前台包名解析应激活的档案：
+    /// 1) 精确匹配某个档案的 packageBound；2) 否则回退到全局默认（packageBound == nil）；
+    /// 3) 全是包名绑定且无匹配 → 返回 nil（映射关闭，不强行激活任意档案）。
+    /// 大小写不敏感（包名在 dumpsys 中偶见大小写差异）。
+    public func profileID(forForegroundPackage pkg: String?) -> UUID? {
+        if let pkg {
+            let lower = pkg.lowercased()
+            if let hit = profiles.first(where: { ($0.packageBound ?? "").lowercased() == lower }) {
+                return hit.id
+            }
+        }
+        if let global = profiles.first(where: { $0.packageBound == nil }) {
+            return global.id
+        }
+        return nil
     }
 
     public func deleteProfile(id: UUID) {

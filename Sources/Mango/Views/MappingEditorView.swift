@@ -26,6 +26,8 @@ struct MappingEditorView: View {
                 emptyState
             } else {
                 ScrollView {
+                    packageSection
+                    Divider().padding(.vertical, 6)
                     bindingSection
                     Divider().padding(.vertical, 6)
                     joystickSection
@@ -46,13 +48,9 @@ struct MappingEditorView: View {
             Text("键位映射")
                 .font(.headline)
             Spacer()
-            if let draft {
-                Toggle("启用", isOn: SwiftUI.Binding(
-                    get: { store.activeProfileID == draft.id },
-                    set: { store.activeProfileID = $0 ? draft.id : nil }))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
+            Toggle("映射总开关", isOn: $store.mappingEnabled)
+                .toggleStyle(.switch)
+                .controlSize(.small)
             Button {
                 let profile = MappingProfile(name: "档案 \(store.profiles.count + 1)")
                 store.upsertProfile(profile)
@@ -76,6 +74,43 @@ struct MappingEditorView: View {
             }
             Spacer()
         }
+    }
+
+    // MARK: - 应用绑定（按应用自动切换）
+
+    @ViewBuilder
+    private var packageSection: some View {
+        if let draft {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("当前档案：\(draft.name)").font(.subheadline.bold())
+                    Spacer()
+                    if store.activeProfileID == draft.id {
+                        Label("当前生效", systemImage: "checkmark.circle.fill")
+                            .font(.caption).foregroundStyle(.green)
+                    }
+                }
+                TextField("绑定包名（可选），如 com.miHoYo.GenshinImpact",
+                          text: packageBinding())
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                Text("留空 = 全局默认（任何未绑定应用都走它）；填写后仅当该应用在前台时才自动启用本档案。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+        }
+    }
+
+    private func packageBinding() -> SwiftUI.Binding<String> {
+        SwiftUI.Binding(
+            get: { draft?.packageBound ?? "" },
+            set: { newValue in
+                guard var p = draft else { return }
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                p.packageBound = trimmed.isEmpty ? nil : trimmed
+                draft = p
+                store.upsertProfile(p)
+            })
     }
 
     // MARK: - 点按 / 滑动绑定

@@ -37,6 +37,8 @@ struct EmulatorView: View {
     @State private var pendingPickIndex: Int?
     /// 待取点的摇杆中心 UUID（非 nil = 画布处于摇杆中心点取点模式）
     @State private var pendingJoystickID: UUID?
+    /// M6/M3.5 前台应用轮询定时器（按前台包名自动切换映射档案；nil=未运行）
+    @State private var fgTimer: DispatchSourceTimer?
     /// M4 APK 安装：拖拽悬停高亮
     @State private var isDropTarget = false
     @Environment(\.openSettings) private var openSettings
@@ -147,10 +149,12 @@ struct EmulatorView: View {
                 if vncClient == nil {
                     reconnectVNC()
                 }
+                startForegroundWatcher()
         case .idle, .failed:
             vncClient?.disconnect()
             vncClient = nil
             mappingController.reset()
+            stopForegroundWatcher()
             default:
                 break
             }
@@ -178,6 +182,8 @@ struct EmulatorView: View {
         }
         .onChange(of: mappingStore.profiles) { _, _ in syncMapping() }
         .onChange(of: mappingStore.activeProfileID) { _, _ in syncMapping() }
+        .onChange(of: mappingStore.mappingEnabled) { _, _ in syncMapping() }
+        .onDisappear { stopForegroundWatcher() }
         .alert("虚拟机操作失败",
                isPresented: $showingError) {
             Button("好", role: .cancel) {}
@@ -211,13 +217,53 @@ struct EmulatorView: View {
 
     /// 把激活档案的绑定推送到映射控制器（档案切换/编辑后调用）
     private func syncMapping() {
-        guard let id = mappingStore.activeProfileID,
+        guard mappingStore.mappingEnabled,
+              let id = mappingStore.activeProfileID,
               let profile = mappingStore.profiles.first(where: { $0.id == id }) else {
             mappingController.setProfile(bindings: [], joysticks: [])
             return
         }
         mappingController.setProfile(bindings: profile.bindings,
                                     joysticks: profile.joystickBindings)
+    }
+
+    // MARK: - 前台应用轮询（按应用自动切换映射档案）
+
+    /// 启动前台应用轮询：每 1.5s 经 adb 取前台包名，解析应激活档案并切换。
+    /// 后台跑 adb（阻塞），结果回主线程更新 activeProfileID（触发 syncMapping 重推）。
+    private func startForegroundWatcher() {
+        guard fgTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 1.5, repeating: 1.5)
+        timer.setEventHandler { [weak vm, weak mappingStore] in
+            DispatchQueue.main.async {
+                guard let vm, let store = mappingStore,
+                      store.mappingEnabled, vm.status == .running, vm.adbHostPort != 0 else { return }
+                let port = vm.adbHostPort
+                DispatchQueue.global(qos: .utility).async {
+                    _ = AdbChannel.connect(port: port)
+                    let result = AdbChannel.foregroundPackage(port: port)
+                    let pkg: String? = switch result {
+                    case .success(let p): p
+                    case .failure: nil
+                    }
+                    DispatchQueue.main.async {
+                        guard let store = mappingStore, store.mappingEnabled else { return }
+                        let target = store.profileID(forForegroundPackage: pkg)
+                        if store.activeProfileID != target {
+                            store.activeProfileID = target
+                        }
+                    }
+                }
+            }
+        }
+        timer.resume()
+        fgTimer = timer
+    }
+
+    private func stopForegroundWatcher() {
+        fgTimer?.cancel()
+        fgTimer = nil
     }
 
     // MARK: - 状态栏
