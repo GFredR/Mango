@@ -35,6 +35,7 @@ struct JoystickOverlay: View {
                 .frame(width: 8, height: 8)
                 .position(x: cx, y: cy)
         }
+        .opacity(vector != nil ? 1.0 : 0.35)
         .allowsHitTesting(false)
     }
 }

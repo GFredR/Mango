@@ -24,6 +24,8 @@ struct EmulatorView: View {
     @State private var fps: Double = 0
     /// 降级说明横幅是否已被用户关闭（重新判定降级时复位）
     @State private var dismissedDegradedWarning = false
+    /// 上手提示横幅（键位映射引导）会话内可关闭
+    @State private var dismissedMappingHint = false
     @AppStorage("ui.showFps") private var showFps = false
     /// 模板盘是否解包就绪（就绪则状态栏显示"内置模板"徽标而非 ISO 选择器）
     @State private var templateReady = false
@@ -79,6 +81,9 @@ struct EmulatorView: View {
                             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .padding(.top, 16)
                             .padding(.horizontal, 16)
+                        }
+                        if shouldShowMappingHint {
+                            mappingHintBanner
                         }
                     }
                 }
@@ -403,16 +408,14 @@ struct EmulatorView: View {
                     }
                 }
 
-                // 摇杆可视化：编辑模式常显，游戏中仅在推动时显示（看得到方向反馈）
+                // 摇杆可视化：常驻显示。空闲时淡显（看得到中心在哪），推动时高亮 + 方向线
                 if let id = mappingStore.activeProfileID,
                    let profile = mappingStore.profiles.first(where: { $0.id == id }),
                    !profile.joystickBindings.isEmpty {
                     ForEach(profile.joystickBindings) { jb in
-                        if isMappingEditing || mappingController.joystickVectors[jb.id] != nil {
-                            JoystickOverlay(binding: jb,
-                                            vector: mappingController.joystickVectors[jb.id],
-                                            geometry: geo)
-                        }
+                        JoystickOverlay(binding: jb,
+                                        vector: mappingController.joystickVectors[jb.id],
+                                        geometry: geo)
                     }
                 }
 
@@ -480,6 +483,40 @@ struct EmulatorView: View {
         profile.bindings[idx].target = .tap(x: nx, y: ny)
         mappingStore.upsertProfile(profile)
         isMappingEditing = true
+    }
+
+    // MARK: - 键位映射上手提示
+
+    /// 是否显示上手提示横幅：映射开启 + 运行中 + 存在「含摇杆但未绑定到具体应用」的档案
+    /// （即摇杆全局生效、用户很可能还没取点/绑定），且本次会话未被关闭。
+    private var shouldShowMappingHint: Bool {
+        guard !dismissedMappingHint,
+              mappingStore.mappingEnabled,
+              vm.status == .running else { return false }
+        return mappingStore.profiles.contains {
+            !$0.joystickBindings.isEmpty && $0.packageBound == nil
+        }
+    }
+
+    private var mappingHintBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lightbulb.fill")
+                .foregroundStyle(.yellow)
+            Text("键位映射已开启：按 W/A/S/D 推动虚拟摇杆。第一次用？打开「键位映射」，给摇杆取个中心点（放到游戏里的摇杆上）；需要只在某个游戏里用摇杆，就绑上那个应用。")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                dismissedMappingHint = true
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.top, 16)
+        .padding(.horizontal, 16)
     }
 
     /// APK 安装状态 HUD：安装进行中显示进度；完成后显示结果（6 秒后由 VM 自动清除文案）

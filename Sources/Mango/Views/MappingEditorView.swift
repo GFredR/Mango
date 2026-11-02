@@ -18,6 +18,8 @@ struct MappingEditorView: View {
     @StateObject private var live = LiveForeground()
     /// 前台轮询定时器（仅编辑器打开时运行）
     @State private var liveTimer: DispatchSourceTimer?
+    /// 「恢复默认键位」二次确认
+    @State private var showingResetConfirm = false
 
     /// 回调：请求进入 tap 取点模式
     var onRequestPick: ((Int) -> Void)?
@@ -263,6 +265,12 @@ struct MappingEditorView: View {
         if let draft {
             VStack(alignment: .leading, spacing: 6) {
                 Text("虚拟摇杆（WASD 连续偏移）").font(.subheadline.bold())
+                // 第一次用必看：中心点不取，WASD 会推到屏幕左下角而非游戏摇杆
+                Label("第一次用：点右侧「取点」，把中心点放到你游戏里的虚拟摇杆上，之后按 W/A/S/D 才能推对位置。",
+                      systemImage: "lightbulb")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
                 if draft.joystickBindings.isEmpty {
                     Text("暂无，点下方「添加摇杆」新增；中心点取点后按 WASD 即可推动。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -362,6 +370,10 @@ struct MappingEditorView: View {
                 store.upsertProfile(updated)
             } label: { Label("添加摇杆", systemImage: "gamecontroller") }
             Spacer()
+            Button("恢复默认键位", role: .destructive) {
+                showingResetConfirm = true
+            }
+            .controlSize(.small)
             if let draft {
                 Button("删除档案", role: .destructive) {
                     store.deleteProfile(id: draft.id)
@@ -372,6 +384,15 @@ struct MappingEditorView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .alert("恢复默认键位？", isPresented: $showingResetConfirm) {
+            Button("恢复", role: .destructive) {
+                store.resetToDefaults()
+                draft = store.profiles.first
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清空你所有的映射档案，恢复为初始的「日常（无摇杆）」+「游戏摇杆（WASD）」。此操作不可撤销。")
+        }
     }
 
     // MARK: - 按键录制

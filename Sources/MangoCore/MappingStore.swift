@@ -1,10 +1,18 @@
 import Foundation
 
-/// 键位映射档案仓库：JSON 持久化 + 激活档案管理。
-/// M3 简化决策：不经 InputBridge APK（guest 侧注入），命中绑定后从主机侧
-/// 经 QMP 直接注入触摸——通道已由触摸管线打通，少一个 guest 组件少一类故障。
+/// 持久化文件格式（v2）。v1 直接是 `[MappingProfile]`，无 schemaVersion / activeProfileID，
+/// `load()` 会识别并迁移。
+private struct MappingStoreFile: Codable {
+    var schemaVersion: Int
+    var activeProfileID: UUID?
+    var profiles: [MappingProfile]
+}
+
 @MainActor
 public final class MappingStore: ObservableObject {
+    private static let currentSchemaVersion = 2
+    /// M3 简化决策：不经 InputBridge APK（guest 侧注入），命中绑定后从主机侧
+    /// 经 QMP 直接注入触摸——通道已由触摸管线打通，少一个 guest 组件少一类故障。
     @Published public private(set) var profiles: [MappingProfile] = []
     /// 激活档案（nil = 不启用映射，按键全部走普通 keysym 转发）
     @Published public var activeProfileID: UUID?
@@ -83,27 +91,72 @@ public final class MappingStore: ObservableObject {
         save()
     }
 
-    // MARK: - 持久化（原子写）
+    // MARK: - 持久化（原子写 + 版本迁移）
 
     private func load() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([MappingProfile].self, from: data),
-           !decoded.isEmpty {
-            profiles = decoded
-        } else if seedDefaultIfEmpty {
-            // 首次启动（或无有效档案）：播种两个档案，对应「按应用开关摇杆」的默认心智模型——
-            // · 日常（无摇杆）：全局默认（packageBound==nil 且排在最前），所有未绑定应用都走它；
-            // · 游戏摇杆（WASD）：带左摇杆，但不绑定任何应用 → 不会自动启用，需用户在前台游戏里一键绑定。
-            let daily = MappingProfile(name: "日常（无摇杆）")
-            let game = Self.makeGameJoystickProfile()
-            profiles = [daily, game]
-            activeProfileID = daily.id
-            save()
+        guard let data = try? Data(contentsOf: fileURL) else {
+            seedIfEmpty()
             return
         }
-        if activeProfileID == nil {
-            activeProfileID = profiles.first?.id
+        // 新格式（v2+）：含 schemaVersion / activeProfileID / profiles
+        if let decoded = try? JSONDecoder().decode(MappingStoreFile.self, from: data) {
+            profiles = decoded.profiles
+            activeProfileID = decoded.activeProfileID
+            if activeProfileID == nil { activeProfileID = profiles.first?.id }
+            return
         }
+        // 旧格式（v1）：直接是 [MappingProfile]，无全局默认概念 → 迁移
+        if let decoded = try? JSONDecoder().decode([MappingProfile].self, from: data), !decoded.isEmpty {
+            profiles = decoded
+            migrateOldStore()
+            return
+        }
+        seedIfEmpty()
+    }
+
+    /// 首次启动（或无有效档案）：播种两个档案，对应「按应用开关摇杆」的默认心智模型——
+    /// · 日常（无摇杆）：全局默认（packageBound==nil 且排在最前），所有未绑定应用都走它；
+    /// · 游戏摇杆（WASD）：带左摇杆，但不绑定任何应用 → 不会自动启用，需用户在前台游戏里一键绑定。
+    private func seedIfEmpty() {
+        guard seedDefaultIfEmpty else {
+            if activeProfileID == nil { activeProfileID = profiles.first?.id }
+            return
+        }
+        let daily = MappingProfile(name: "日常（无摇杆）")
+        let game = Self.makeGameJoystickProfile()
+        profiles = [daily, game]
+        activeProfileID = daily.id
+        save()
+    }
+
+    /// 旧 store 迁移：保证存在一个「全局默认（无摇杆）」档案，使「按应用开关摇杆」的心智成立。
+    /// 桌面/其它 App 走它（无摇杆），进游戏自动切到绑定的游戏摇杆档案。
+    /// 若已存在「无摇杆且未绑定」的全局默认档案则不重复添加。
+    private func migrateOldStore() {
+        ensureDailyDefault()
+    }
+
+    /// 确保存在一个「全局默认（无摇杆）」档案（packageBound==nil 且不含摇杆）。已存在则不动。
+    private func ensureDailyDefault() {
+        let hasDaily = profiles.contains { $0.packageBound == nil && $0.joystickBindings.isEmpty }
+        guard !hasDaily else {
+            if activeProfileID == nil { activeProfileID = profiles.first?.id }
+            return
+        }
+        let daily = MappingProfile(name: "日常（无摇杆）")
+        profiles.insert(daily, at: 0)
+        if activeProfileID == nil { activeProfileID = daily.id }
+        save()
+    }
+
+    /// 恢复默认键位：清空全部档案，重新播种双档案（日常无摇杆 + 游戏摇杆 WASD），并激活日常。
+    /// 供编辑器「恢复默认键位」按钮使用，规避误删/改坏后映射静默全关的死局。
+    public func resetToDefaults() {
+        let daily = MappingProfile(name: "日常（无摇杆）")
+        let game = Self.makeGameJoystickProfile()
+        profiles = [daily, game]
+        activeProfileID = daily.id
+        save()
     }
 
     /// 游戏摇杆档案：一个 WASD 预置的左摇杆（W 上 / A 左 / S 下 / D 右），中心偏左下、半径适中。
@@ -123,7 +176,11 @@ public final class MappingStore: ObservableObject {
 
     private func save() {
         let url = fileURL
-        let snapshot = profiles
+        let snapshot = MappingStoreFile(
+            schemaVersion: Self.currentSchemaVersion,
+            activeProfileID: activeProfileID,
+            profiles: profiles
+        )
         queue.async {
             do {
                 let dir = url.deletingLastPathComponent()

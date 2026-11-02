@@ -191,4 +191,42 @@ final class MappingStoreTests: XCTestCase {
         XCTAssertEqual(r.assignments[.down], 1)
         XCTAssertEqual(r.assignments[.right], 2)
     }
+
+    /// 旧格式（v1，直接是 [MappingProfile]）读取时应迁移：补一个「日常（无摇杆）」全局默认在最前
+    func testMigrateOldStorePrependsDaily() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mango-migrate-test-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = MappingProfile(name: "默认（WASD 摇杆）")
+        var jb = JoystickBinding(name: "左摇杆", cx: 0.15, cy: 0.8, radius: 0.12)
+        jb.assignments = JoystickBinding.wasdPreset
+        var oldP = old
+        oldP.joystickBindings = [jb]
+        let data = try! JSONEncoder().encode([oldP])
+        try! data.write(to: url)
+
+        let migrated = MappingStore(fileURL: url, seedDefaultIfEmpty: true)
+        XCTAssertEqual(migrated.profiles.count, 2, "迁移后补一个日常默认，共 2 个")
+        XCTAssertEqual(migrated.profiles[0].name, "日常（无摇杆）")
+        XCTAssertTrue(migrated.profiles[0].joystickBindings.isEmpty, "日常 = 无摇杆")
+        XCTAssertEqual(migrated.activeProfileID, migrated.profiles[0].id, "迁移后激活日常默认")
+    }
+
+    func testResetToDefaults() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mango-reset-test-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = MappingStore(fileURL: url, seedDefaultIfEmpty: true)
+        var custom = MappingProfile(name: "我的配置", packageBound: "com.x")
+        custom.bindings.append(Binding(source: .keyCode(13), target: .tap(x: 0.5, y: 0.5)))
+        store.upsertProfile(custom)
+        XCTAssertEqual(store.profiles.count, 3, "种子 2 + 自定义 1")
+
+        store.resetToDefaults()
+        XCTAssertEqual(store.profiles.count, 2, "恢复默认回到双档案")
+        XCTAssertEqual(store.profiles[0].name, "日常（无摇杆）")
+        XCTAssertTrue(store.profiles[0].joystickBindings.isEmpty)
+        XCTAssertEqual(store.profiles[1].name, "游戏摇杆（WASD）")
+        XCTAssertEqual(store.activeProfileID, store.profiles[0].id, "恢复后激活日常默认")
+    }
 }
