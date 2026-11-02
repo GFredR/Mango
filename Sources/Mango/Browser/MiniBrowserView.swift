@@ -133,9 +133,9 @@ final class Coordinator: NSObject {
         )
     }
 
-    /// 重名自动加序号，避免静默覆盖用户文件
+    /// 重名自动加序号，避免静默覆盖用户文件；文件名先安全化（防路径穿越）
     private func uniqueDestination(_ suggested: URL) -> URL {
-        let name = suggested.lastPathComponent
+        let name = AppPaths.safeDownloadName(suggested.lastPathComponent)
         var candidate = downloadsDirectory.appendingPathComponent(name)
         var index = 1
         while FileManager.default.fileExists(atPath: candidate.path) {
@@ -143,14 +143,25 @@ final class Coordinator: NSObject {
                 .appendingPathComponent("(\(index)) \(name)")
             index += 1
         }
+        // 兜底：若最终路径仍逃出 Downloads（理论上不会发生），回退到带序号的默认名
+        if !AppPaths.isInsideDownloads(candidate) {
+            candidate = downloadsDirectory.appendingPathComponent("download-\(index).bin")
+        }
         return candidate
     }
 }
 
 extension Coordinator: WKNavigationDelegate {
+    /// 只放行 http/https 导航；屏蔽 file://、javascript:、data: 等可能泄露本地文件或执行脚本的 scheme
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(.allow)
     }
 
@@ -195,7 +206,7 @@ extension Coordinator: WKDownloadDelegate {
                   decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-        let name = suggestedFilename.isEmpty ? "download.bin" : suggestedFilename
+        let name = AppPaths.safeDownloadName(suggestedFilename.isEmpty ? "download.bin" : suggestedFilename)
         completionHandler(uniqueDestination(URL(fileURLWithPath: name)))
     }
 

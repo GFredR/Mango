@@ -46,6 +46,29 @@ enum AppPaths {
         }
     }
 
+    // MARK: - 下载文件名安全化（防路径穿越）
+
+    /// 把任意来源建议的文件名（HTTP Content-Disposition、F-Droid 索引字段等）安全化为 Downloads 内的纯文件名。
+    /// 防御路径穿越：取 `lastPathComponent` 剥离任何目录前缀与 `../`，并剔除残留的路径分隔符；
+    /// 结果为空或非法（`.`/`..`）时回退到默认值。
+    static func safeDownloadName(_ suggested: String, defaultName: String = "download") -> String {
+        let base = (suggested as NSString).lastPathComponent
+        let cleaned = base
+            .replacingOccurrences(of: "/", with: "")
+            .replacingOccurrences(of: "\\", with: "")
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
+            return defaultName
+        }
+        return cleaned
+    }
+
+    /// 校验「Downloads 目录内某路径」确实落在 `downloadsDirectory` 之下（防穿透兜底）。
+    static func isInsideDownloads(_ url: URL) -> Bool {
+        let resolved = url.standardized.path
+        let root = downloadsDirectory.standardized.path
+        return resolved == root || resolved.hasPrefix(root + "/")
+    }
+
     /// 中文输入法 APK 的缓存位置（首次使用时从 GitHub 下载）
     static var imeApkURL: URL {
         baseDirectory.appendingPathComponent("trime.apk")

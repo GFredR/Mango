@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// 把建议文件名安全化为 Downloads 内不重名的落盘 URL（防路径穿越 + 重名加序号）
+private func makeUniqueDownloadURL(_ name: String, defaultName: String = "app.apk") -> URL {
+    let dir = AppPaths.downloadsDirectory
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let safe = AppPaths.safeDownloadName(name, defaultName: defaultName)
+    var candidate = dir.appendingPathComponent(safe)
+    var i = 1
+    while FileManager.default.fileExists(atPath: candidate.path) {
+        candidate = dir.appendingPathComponent("(\(i)) \(safe)")
+        i += 1
+    }
+    if !AppPaths.isInsideDownloads(candidate) {
+        candidate = dir.appendingPathComponent("\(defaultName)-\(i)")
+    }
+    return candidate
+}
+
 /// 应用库：F-Droid 开源仓库集成（M5）
 struct AppLibraryView: View {
     @ObservedObject var vm: VMProcessManager
@@ -79,8 +96,17 @@ struct AppLibraryView: View {
             catalog.errorMessage = "请输入合法的 .apk 直链"
             return
         }
-        vm.installApk([url])
         customURL = ""
+        Task {
+            do {
+                let (tmp, _) = try await URLSession.shared.download(from: url)
+                let dest = makeUniqueDownloadURL(url.lastPathComponent.isEmpty ? "custom.apk" : url.lastPathComponent)
+                try FileManager.default.moveItem(at: tmp, to: dest)
+                vm.installApk([dest])
+            } catch {
+                catalog.errorMessage = "下载失败：\(error.localizedDescription)"
+            }
+        }
     }
 }
 
@@ -157,14 +183,6 @@ private struct AppCardView: View {
     }
 
     private func uniqueDest(_ name: String) -> URL {
-        let dir = AppPaths.downloadsDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var candidate = dir.appendingPathComponent(name)
-        var i = 1
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("(\(i)) \(name)")
-            i += 1
-        }
-        return candidate
+        makeUniqueDownloadURL(name)
     }
 }

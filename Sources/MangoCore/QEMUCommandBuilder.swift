@@ -110,7 +110,9 @@ public enum QEMUCommandBuilder {
         args += ["-vnc", "127.0.0.1:\(vncPort - 5900)"]
 
         // 网络 + adb 端口转发（宿主动态分配端口 → Guest 5555）
-        args += ["-netdev", "user,id=net0,hostfwd=tcp::\(adbHostPort)-:5555"]
+        // ⚠️ host 显式绑 127.0.0.1：空 host 会被 QEMU 解析为 0.0.0.0（对局域网开放），
+        // 局域网内任意主机可尝试 `adb connect` 进 Android VM。仅本机 adb 需要，故锁 localhost。
+        args += ["-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:\(adbHostPort)-:5555"]
         args += ["-device", "virtio-net-pci,netdev=net0"]
 
         // 输入设备（部分 QEMU 构建 q35 无默认 USB 总线，必须显式给 XHCI 控制器）

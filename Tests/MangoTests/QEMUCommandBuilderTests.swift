@@ -34,7 +34,9 @@ final class QEMUCommandBuilderTests: XCTestCase {
 
     func testAdbPortForwarding() {
         let args = QEMUCommandBuilder.buildArguments(config: .default, diskImage: disk)
-        XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp::5555-:5555") })
+        // adb 端口必须只绑 localhost（防局域网任意主机 adb connect 进 VM）
+        XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp:127.0.0.1:5555-:5555") })
+        XCTAssertFalse(args.contains { $0.contains("hostfwd=tcp::5555-:5555") })
     }
 
     func testAdbHostPortIsConfigurable() {
@@ -42,7 +44,7 @@ final class QEMUCommandBuilderTests: XCTestCase {
         let args = QEMUCommandBuilder.buildArguments(config: .default,
                                                      diskImage: disk,
                                                      adbHostPort: 5560)
-        XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp::5560-:5555") })
+        XCTAssertTrue(args.contains { $0.contains("hostfwd=tcp:127.0.0.1:5560-:5555") })
     }
 
     func testOptionalISOIncludedOnlyWhenProvided() {
