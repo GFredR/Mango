@@ -89,6 +89,7 @@ flowchart TD
 - **mGBA 核心**（https://mgba.io，MPL-2.0 开源）：性能极强、跨平台，提供 `libmgba` 库与 libretro 核心两种形态。
 - macOS 上以 **动态框架嵌入**，渲染走 **Metal**，音频走 CoreAudio。存档（sav/save state）、金手指、帧率缩放独立实现。
 - 作为与 Android 并行的独立 tab/窗口，共享应用壳与设置体系，不共用 VM。
+- **集成方式已定（2026-11-03）**：采用「预编译 libmgba.framework 内嵌」路线（用户 Mac 上 CMake 编一次，随 app 分发，零运行时外部依赖），而非源码 vendored 或 libretro 前端。落地细节见 §4.6。
 
 ### 2.9 开发栈
 - 语言：**Swift 6 + SwiftUI**，macOS 14+（与用户现有 Unroll 技术栈一致，可复用经验）。
@@ -152,9 +153,14 @@ flowchart TD
 - 设置内可开关「自动检查更新」「预发布频道」。
 - **前置依赖（当前未满足）**：① Apple 开发者账号签名/公证；② 公开 GitHub Releases（当前 Mango 仓库仍 private，且用户明确开源偏早）。二者齐备后再接。
 
-### 4.6 GBA Module（Core/GBA）—— 后期
-- 嵌入 libmgba 框架；Metal 渲染；ROM 列表（用户自选目录，不内置）。
-- 存档管理、快捷键、宽高比缩放。
+### 4.6 GBA Module（Core/GBA）—— ✅ 已落地（M7，2026-11-03）
+- 独立 tab（侧边栏「GBA」），与 Android 虚拟机并行，不共用 VM。
+- 核心抽象 `GBACore` 协议 + 工厂：优先 `LibmgbaCore`（内嵌 mGBA，`#if MGBA_EMBEDDED` 守卫），缺失则降级到内置 `DemoGBACore`（零依赖演示核心，生成动画测试图 + 按键移动方块 + 存读档），保证 tab 永远可用、可验证链路。
+- `LibmgbaCore` 为集成骨架：写明「CMake 编 libmgba.framework → Embed & Sign → Bridging Header 引入 `<mgba/core/*.h>` → 加 `MGBA_EMBEDDED=1`」的激活步骤与待替换的 C API 清单；默认不编译，不破坏构建。
+- 渲染：`GBAMetalView`（MTKView + Metal 纹理上传，240×160 RGBA8，最近邻采样，60fps 渲染循环内 step）。
+- 输入：屏幕按钮（按住下发 / 松开释放）+ 键盘映射（方向键 / Z X A S / 回车 / Shift）。
+- 存档：即时存档（`saveState`/`loadState`）+ 电池存档落地 `App Support/Mango/gba/saves/<rom>.sav`（持久进度）。
+- ROM：单文件或目录扫描，用户自选，应用不内置任何 ROM / 受版权资源（法律边界见 §三）。
 
 ### 4.7 Mini Browser（微型内置浏览器）✅ 已落地（M5a，2026-10-30）
 - 基于 `WKWebView` 的轻量浏览器模块（`Sources/Mango/Browser/`），作为应用库的并列页签：
@@ -253,7 +259,7 @@ Mango/
 | M5a | 应用下载（F-Droid 应用库 + 微型内置浏览器下载接管） | 商店列表 + 浏览器直下 + 一键安装 | M1 | **✅ 已交付（2026-10-30）** |
 | M5b | 自动更新（Sparkle） | 版本提示 + 下载安装 | M1 | ⏸ 后置：待 Apple 开发者账号签名 + 公开 GitHub Releases |
 | M6 | 性能调优与实测 | FPS 浮层+降级横幅+按应用自动切换映射 | M2–M5，需本机迭代 | **🟢 代码侧已交付（2026-11-01）；本机帧率实测待用户** |
-| M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 |
+| M7 | GBA 模块（mGBA） | 独立 tab 玩 GBA | M1 | **🟢 已落地骨架（2026-11-03）：Demo 核心可玩 + Metal 渲染 + mGBA 集成骨架；真核心待用户在 Mac 嵌入 libmgba.framework** |
 
 ---
 

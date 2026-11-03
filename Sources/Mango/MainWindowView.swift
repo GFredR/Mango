@@ -14,7 +14,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .emulator: return "模拟器"
         case .appLibrary: return "应用库"
         case .browser: return "浏览器"
-        case .gba: return "GBA（M7）"
+        case .gba: return "GBA"
         }
     }
 
@@ -61,11 +61,7 @@ struct MainWindowView: View {
         case .browser:
             MiniBrowserScreen(vm: vm)
         case .gba:
-            ContentUnavailableView {
-                Label(SidebarSection.gba.title, systemImage: SidebarSection.gba.icon)
-            } description: {
-                Text("M7 阶段并入 mGBA 开源核心，独立于 Android 虚拟机运行。")
-            }
+            GBAView()
         }
     }
 }

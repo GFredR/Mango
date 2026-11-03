@@ -41,7 +41,7 @@ enum AppPaths {
     }
 
     static func ensureDirectories() {
-        for dir in [baseDirectory, imagesDirectory, downloadsDirectory] {
+        for dir in [baseDirectory, imagesDirectory, downloadsDirectory, gbaRomsDirectory, gbaSavesDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
@@ -86,5 +86,17 @@ enum AppPaths {
     /// 模板档案的解包目录（校验过的模板 qcow2 + kernel + initrd）
     static var templateUnpackDirectory: URL {
         baseDirectory.appendingPathComponent("templates/unpacked", isDirectory: true)
+    }
+
+    // MARK: - GBA 模块目录（M7）
+
+    /// GBA ROM 默认目录（用户自选，不内置任何 ROM）
+    static var gbaRomsDirectory: URL {
+        baseDirectory.appendingPathComponent("gba/roms", isDirectory: true)
+    }
+
+    /// GBA 电池存档（SRAM 持久进度）目录
+    static var gbaSavesDirectory: URL {
+        baseDirectory.appendingPathComponent("gba/saves", isDirectory: true)
     }
 }
