@@ -170,7 +170,7 @@ flowchart TD
 
 ### 4.9 按应用自动切换映射（M3.5 续 / M6 闭环，2026-11-01）
 满足「在不同应用可选择开启/关闭摇杆」，且**以易用为第一原则——全程无需手填包名**：
-- **零手填绑定**：`MappingEditorView` 打开时**自带实时前台轮询**（`LiveForeground` 持有者 + 编辑器内 1.5s 定时器，复用 `AdbChannel.foregroundPackage`）。界面显示「当前前台应用：<包名>」+ 一键「绑定到这个应用」按钮；在游戏里打开点一下即绑，退出游戏回桌面时按钮提示「在游戏里打开后再点」。手动输包名降级为「高级」折叠项，普通用户永不接触。
+- **零手填绑定**：`MappingEditorView` 打开时**自带实时前台轮询**（`LiveForeground` 持有者 + 编辑器内 3s 定时器，复用 `AdbChannel.foregroundPackageAutoConnect`）。界面显示「当前前台应用：<包名>」+ 一键「绑定到这个应用」按钮；在游戏里打开点一下即绑，退出游戏回桌面时按钮提示「在游戏里打开后再点」。手动输包名降级为「高级」折叠项，普通用户永不接触。
 - **状态一目了然**：每档案有 `statusLine` 说明——全局默认（橙色「所有应用都走它」）/ 已绑定（绿色「仅在 <包名> 前台启用」）/ 未绑定（灰色「不会自动启用，请绑定」）；当前生效档案带「当前生效」绿标。
 - **开箱即「按应用开关」**：首次启动播种**两个**档案——「日常（无摇杆）」作为全局默认（无摇杆）+「游戏摇杆（WASD）」带默认左摇杆但**初始不绑定任何应用**，故开箱即「非游戏不摇杆」；用户只需在目标游戏里一键绑定「游戏摇杆」档案即可。
 - **旧格式自动迁移**：持久化文件由 v1（`[MappingProfile]` 裸数组）升级为 v2 包装格式（`MappingStoreFile`：含 `schemaVersion` / `activeProfileID` / `profiles`）。`load()` 识别旧格式后走 `migrateOldStore → ensureDailyDefault`（已存在「无摇杆且未绑定」的全局默认则不重复添加），补一个「日常（无摇杆）」放最前作为全局默认、旧档案保留为可绑定游戏摇杆；无文件则 `seedIfEmpty` 播种双档案。故存量用户（含开发期已有的 v1 文件）升级后会自动拿到新双档案心智，不会丢自定义配置，也不会出现重复 daily。
@@ -180,7 +180,8 @@ flowchart TD
 - **恢复默认键位**：编辑器页脚新增「恢复默认键位」（二次确认 Alert）。`MappingStore.resetToDefaults()` 清空全部档案并重新播种双档案、激活日常，规避误删/改坏后映射静默全关的死局。
 - **解析规则**：`MappingStore.profileID(forForegroundPackage:)` 精确匹配 `packageBound` → 回退全局默认（`packageBound == nil`，即 `globalDefaultProfileID`）→ 全是包名绑定且无匹配则 `nil`（映射关闭）。大小写不敏感。
 - **前台包名探测**：`AdbChannel.foregroundPackage(port:)` 经 `dumpsys window/activity` 取前台包名，纯函数 `parseForegroundPackage(from:)` 解析（覆盖 `mCurrentFocus` / `mFocusedApp` / `mResumedActivity`，单位测试覆盖）。
-- **自动切换**：`EmulatorView` 在 VM 运行时每 1.5s 轮询前台包名（后台跑 adb，结果回主线程改 `activeProfileID`），触发既有 `syncMapping()` 重推绑定——进游戏自动启用其摇杆档案，退到桌面/其它 App 自动回全局默认。adb 异常时保留当前档案不强行切换。
+- **自动切换**：`EmulatorView` 在 VM 运行时每 3s 轮询前台包名（后台跑 adb，结果回主线程改 `activeProfileID`），触发既有 `syncMapping()` 重推绑定——进游戏自动启用其摇杆档案，退到桌面/其它 App 自动回全局默认；**仅当存在「绑定到具体应用」的档案时才真正启动轮询**（无绑定档案时全局默认已覆盖全程，避免无谓的 adb dumpsys 开销）。adb 异常时保留当前档案不强行切换。
+- **稳态免重连**：新增 `AdbChannel.foregroundPackageAutoConnect(port:)`，查询失败才主动 `connect` 一次并重试；常驻运行期间绝大多数轮询只走一次 `adb shell`，不再每次重连 adb，降低软渲染 guest 负担并消除双重轮询叠加。
 - **总开关**：编辑器头部「映射总开关」绑定 `MappingStore.mappingEnabled`（UserDefaults 持久化）。关 → 所有映射停用，WASD 退回普通按键转发；`syncMapping()` 据此清空控制器。
 - **约束**：前台探测依赖 adb 连通（Bliss 模板路径、VM 运行中）；VM 停止/视图消失即停轮询。
 

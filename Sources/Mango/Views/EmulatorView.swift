@@ -154,7 +154,7 @@ struct EmulatorView: View {
                 if vncClient == nil {
                     reconnectVNC()
                 }
-                startForegroundWatcher()
+                refreshForegroundWatcher()
         case .idle, .failed:
             vncClient?.disconnect()
             vncClient = nil
@@ -185,7 +185,7 @@ struct EmulatorView: View {
                 fetcher.reset()
             }
         }
-        .onChange(of: mappingStore.profiles) { _, _ in syncMapping() }
+        .onChange(of: mappingStore.profiles) { _, _ in syncMapping(); refreshForegroundWatcher() }
         .onChange(of: mappingStore.activeProfileID) { _, _ in syncMapping() }
         .onChange(of: mappingStore.mappingEnabled) { _, _ in syncMapping() }
         .onDisappear { stopForegroundWatcher() }
@@ -234,32 +234,45 @@ struct EmulatorView: View {
 
     // MARK: - 前台应用轮询（按应用自动切换映射档案）
 
-    /// 启动前台应用轮询：每 1.5s 经 adb 取前台包名，解析应激活档案并切换。
-    /// 后台跑 adb（阻塞），结果回主线程更新 activeProfileID（触发 syncMapping 重推）。
+    /// 是否需要轮询前台应用：仅当存在「绑定到具体应用」的档案。
+    /// 否则全局默认档案已覆盖全部场景，轮询只是无谓地每 3s 跑一次 adb dumpsys。
+    private var needsForegroundPolling: Bool {
+        mappingStore.profiles.contains { $0.packageBound != nil }
+    }
+
+    /// 按当前状态启停前台轮询：避免无绑定档案 / 未运行时仍空转轮询。
+    /// VM 未运行直接停；运行时按是否有绑定档案决定启停。
+    private func refreshForegroundWatcher() {
+        guard vm.status == .running else { stopForegroundWatcher(); return }
+        if needsForegroundPolling {
+            startForegroundWatcher()
+        } else {
+            stopForegroundWatcher()
+        }
+    }
+
+    /// 启动前台应用轮询：默认每 3s 经 adb 取前台包名，解析应激活档案并切换。
+    /// 稳态下不再每次重连 adb（foregroundPackageAutoConnect 仅在查询失败时连一次）；
+    /// 后台队列直接跑（去掉原 main→global 双层嵌套），adb 阻塞期间定时器顺延而非堆积。
     private func startForegroundWatcher() {
         guard fgTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + 1.5, repeating: 1.5)
+        timer.schedule(deadline: .now() + 3.0, repeating: 3.0)
         timer.setEventHandler { [weak vm, weak mappingStore] in
-            DispatchQueue.main.async {
-                guard let vm, let store = mappingStore,
-                      store.mappingEnabled, vm.status == .running, vm.adbHostPort != 0 else { return }
-                let port = vm.adbHostPort
-                DispatchQueue.global(qos: .utility).async {
-                    _ = AdbChannel.connect(port: port)
-                    let result = AdbChannel.foregroundPackage(port: port)
-                    let pkg: String? = switch result {
-                    case .success(let p): p
-                    case .failure: nil
-                    }
-                    DispatchQueue.main.async {
-                        guard let store = mappingStore, store.mappingEnabled else { return }
-                        let target = store.profileID(forForegroundPackage: pkg)
-                        if store.activeProfileID != target {
-                            store.activeProfileID = target
-                        }
+            guard let vm, let store = mappingStore,
+                  store.mappingEnabled, vm.status == .running, vm.adbHostPort != 0 else { return }
+            let port = vm.adbHostPort
+            switch AdbChannel.foregroundPackageAutoConnect(port: port) {
+            case .success(let pkg):
+                DispatchQueue.main.async {
+                    guard let store = mappingStore, store.mappingEnabled else { return }
+                    let target = store.profileID(forForegroundPackage: pkg)
+                    if store.activeProfileID != target {
+                        store.activeProfileID = target
                     }
                 }
+            case .failure:
+                break // adb 不可达：保留当前档案，下一轮再试
             }
         }
         timer.resume()

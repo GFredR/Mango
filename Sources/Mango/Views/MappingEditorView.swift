@@ -452,17 +452,16 @@ struct MappingEditorView: View {
     private func startLiveWatcher() {
         guard liveTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + 1.0, repeating: 1.5)
+        timer.schedule(deadline: .now() + 1.0, repeating: 3.0)
         timer.setEventHandler { [weak vm, weak live] in
             guard let vm, let live, vm.status == .running, vm.adbHostPort != 0 else { return }
             let port = vm.adbHostPort
-            DispatchQueue.global(qos: .utility).async {
-                _ = AdbChannel.connect(port: port)
-                let pkg: String? = switch AdbChannel.foregroundPackage(port: port) {
-                case .success(let p): p
-                case .failure: nil
-                }
+            // 稳态下不再每次重连 adb：查询失败才连一次（见 foregroundPackageAutoConnect）
+            switch AdbChannel.foregroundPackageAutoConnect(port: port) {
+            case .success(let pkg):
                 DispatchQueue.main.async { live.package = pkg }
+            case .failure:
+                DispatchQueue.main.async { live.package = nil }
             }
         }
         timer.resume()

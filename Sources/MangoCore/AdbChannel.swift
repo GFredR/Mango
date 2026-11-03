@@ -85,6 +85,22 @@ public enum AdbChannel {
         }
     }
 
+    /// 取前台包名，但稳态下不再每次轮询都重连 adb。
+    /// 仅在首次查询失败（多半是 adb 尚未连上该 guest，或 guest 重启过 adbd）时，
+    /// 主动 `connect` 一次并重试；重试仍失败则透传 `.failure`（调用方保留当前状态）。
+    /// 这样在常驻运行期间，绝大多数轮询只是一次 `adb shell`，不再有 connect 开销。
+    static func foregroundPackageAutoConnect(port: UInt16, timeout: TimeInterval = 8) -> Result<String?, AdbError> {
+        switch foregroundPackage(port: port, timeout: timeout) {
+        case .success(let pkg):
+            return .success(pkg)
+        case .failure:
+            guard case .success = connect(port: port, timeout: timeout) else {
+                return .failure(.connectFailed("adb 未连接且重连失败"))
+            }
+            return foregroundPackage(port: port, timeout: timeout)
+        }
+    }
+
     /// 从 dumpsys 输出中解析包名（纯函数，便于单测）。
     /// 优先匹配「包名/Activity」形式（`/` 自然终止包名）；退而求其次取首个点分包名。
     static func parseForegroundPackage(from text: String) -> String? {
