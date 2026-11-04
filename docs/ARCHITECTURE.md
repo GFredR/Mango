@@ -470,6 +470,12 @@ flowchart TD
 - **启动优先级**：模板就绪 → 无 ISO 直接启动；未就绪 → 经典 ISO 安装流程
 - **触摸管线**：virtio-multitouch-pci（本机 QEMU 设备名实测）+ QMP input-send-event
   注入 MTT 序列；拖动/按下归一见 pitfalls 17；诊断落 TouchTrace（pitfalls 18）
+- **「指针位置」浮层自动清理**（2026-11-04）：M2/M3 验证触摸时在 guest 里打开了开发者选项
+  「指针位置」，模板盘持久化 → 每次启动画面顶部都有灰红调试条（P/dx/dy/Xv/Yv/Pr/Size）+
+  蓝色轨迹线。`VMProcessManager` 启动后等 `sys.boot_completed=1`（最多 3.5 分钟）自动
+  `settings put secure pointer_location 0`（幂等，成功一次即持久）。
+- **状态栏后端徽标显示实际生效值**（2026-11-04）：`backendLabel` 在 `graphicsDegraded` 时
+  如实显示「软渲染」，修复「徽标写 virgl、横幅却说已降级」的矛盾；降级横幅本就只在真降级时出现。
 
 ### 12.2 真全屏（用户体验决策）
 

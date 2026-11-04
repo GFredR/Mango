@@ -342,6 +342,41 @@ final class VMProcessManager: ObservableObject {
             guestConsole = console
             console.connect(path: AppPaths.consoleSocketPath)
         }
+
+        // 自动清理 guest 调试残留：关掉「指针位置」开发者选项浮层（顶部灰红调试条+轨迹线）
+        disablePointerLocationOverlay()
+    }
+
+    /// 启动后等 guest 引导完成，自动关闭「指针位置」开发者选项（pointer_location）。
+    /// 背景：M2/M3 验证触摸注入时在 guest 里打开过该调试浮层，模板盘持久化导致
+    /// 每次启动画面顶部都有灰红调试条（P/dx/dy/Xv/Yv/Pr/Size）+ 蓝色轨迹线。
+    /// 幂等：settings 写入安全分区，成功一次即持久，重复执行无副作用。
+    private func disablePointerLocationOverlay() {
+        let port = adbHostPort
+        DispatchQueue.global(qos: .utility).async {
+            var booted = false
+            // 最多等约 3.5 分钟（42 × 5s）：adb 可连且 sys.boot_completed=1 即就绪
+            for _ in 0 ..< 42 {
+                if case .success = AdbChannel.connect(port: port),
+                   case .success(let out) = AdbChannel.shell(port: port, command: "getprop sys.boot_completed", timeout: 10),
+                   out.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
+                    booted = true
+                    break
+                }
+                Thread.sleep(forTimeInterval: 5)
+            }
+            guard booted else { return } // VM 已退出或 guest 起不来：静默放弃
+            switch AdbChannel.shell(port: port, command: "settings put secure pointer_location 0", timeout: 20) {
+            case .success:
+                Task { @MainActor [weak self] in
+                    self?.appendLog("[清理] 已关闭 guest「指针位置」调试浮层（顶部调试条+轨迹线不再显示）")
+                }
+            case .failure(let e):
+                Task { @MainActor [weak self] in
+                    self?.appendLog("⚠️ [清理] 关闭「指针位置」浮层失败：\(e.localizedDescription)")
+                }
+            }
+        }
     }
 
     // MARK: - guest 命令功能

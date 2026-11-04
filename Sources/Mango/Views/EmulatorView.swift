@@ -732,6 +732,9 @@ struct EmulatorView: View {
     }
 
     private var backendLabel: String {
+        // 显示实际生效的后端：virgl 被自动降级时如实显示「软渲染」，
+        // 避免出现「状态栏写着 virgl、横幅却说已切软件渲染」的矛盾。
+        if vm.graphicsDegraded { return "软渲染" }
         switch graphicsBackend {
         case .virgl: return "virgl"
         case .swiftShader: return "软件渲染"
