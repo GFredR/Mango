@@ -41,7 +41,8 @@ enum AppPaths {
     }
 
     static func ensureDirectories() {
-        for dir in [baseDirectory, imagesDirectory, downloadsDirectory, gbaRomsDirectory, gbaSavesDirectory] {
+        for dir in [baseDirectory, imagesDirectory, downloadsDirectory, gbaRomsDirectory,
+                    gbaSavesDirectory, gbaScreenshotsDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
@@ -98,5 +99,20 @@ enum AppPaths {
     /// GBA 电池存档（SRAM 持久进度）目录
     static var gbaSavesDirectory: URL {
         baseDirectory.appendingPathComponent("gba/saves", isDirectory: true)
+    }
+
+    /// GBA 截图目录
+    static var gbaScreenshotsDirectory: URL {
+        baseDirectory.appendingPathComponent("gba/screenshots", isDirectory: true)
+    }
+
+    /// GBA 设置文件
+    static var gbaSettingsFile: URL {
+        baseDirectory.appendingPathComponent("gba/settings.json")
+    }
+
+    /// GBA 最近游玩 / 收藏记录
+    static var gbaHistoryFile: URL {
+        baseDirectory.appendingPathComponent("gba/history.json")
     }
 }

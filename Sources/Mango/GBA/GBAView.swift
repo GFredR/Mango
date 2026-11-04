@@ -12,8 +12,15 @@ final class GBAViewModel: ObservableObject {
     /// 已载入的 ROM 列表（单文件或目录扫描结果）
     @Published var romList: [URL] = []
 
+    /// 最近游玩 / 收藏（落盘持久化）
+    let history = GBAHistoryStore()
+    /// 设置（存档 JSON）
+    @Published var settings: GBASettings = .load()
+    /// 上次截图落盘路径（UI 提示用）
+    @Published var lastScreenshot: URL?
+
     private var pressedKeys: Set<GBAKey> = []
-    private var savedState: Data?
+    private var slotStore = GBASaveSlotStore()
     private var monitor: Any?
 
     init() {
@@ -34,6 +41,8 @@ final class GBAViewModel: ObservableObject {
         romURL = url
         running = true
         errorMessage = nil
+        lastScreenshot = nil
+        history.addRecent(url)
         loadBatteryIfPresent(for: url)
     }
 
@@ -114,10 +123,57 @@ final class GBAViewModel: ObservableObject {
         }
     }
 
-    // MARK: - 存档
+    // MARK: - 存档（多槽）
 
-    func saveState() { savedState = core.saveState() }
-    func loadSavedState() { if let s = savedState { _ = core.loadState(s) } }
+    func saveState(slot: Int? = nil) {
+        let s = slot ?? settings.defaultSaveSlot
+        let d = core.saveState()
+        slotStore.save(d, slot: s)
+    }
+
+    func loadSavedState(slot: Int? = nil) {
+        let s = slot ?? settings.defaultSaveSlot
+        if let d = slotStore.load(s) { _ = core.loadState(d) }
+    }
+
+    func savedAt(slot: Int) -> Date? { slotStore.savedAt(slot) }
+    func isSlotFilled(_ slot: Int) -> Bool { slotStore.isFilled(slot) }
+
+    // MARK: - 最近游玩 / 收藏
+
+    var recents: [URL] { history.recents }
+
+    func toggleFavorite(_ url: URL) { history.toggleFavorite(url) }
+    func isFavorite(_ url: URL) -> Bool { history.isFavorite(url) }
+    func removeRecent(_ url: URL) { history.removeRecent(url) }
+
+    // MARK: - 设置
+
+    func saveSettings() { settings.save(to: AppPaths.gbaSettingsFile) }
+
+    // MARK: - 截图
+
+    func captureScreenshot() {
+        guard let frame = core.currentFrame() else {
+            errorMessage = "当前没有可截图的画面"; return
+        }
+        guard let png = GBAImage.png(from: frame) else {
+            errorMessage = "截图生成失败"; return
+        }
+        let base = romURL?.deletingPathExtension().lastPathComponent ?? "screen"
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let name = "Mango_GBA_\(base)_\(stamp).png"
+        let url = AppPaths.gbaScreenshotsDirectory.appendingPathComponent(name)
+        do {
+            try png.write(to: url)
+            lastScreenshot = url
+            errorMessage = nil
+        } catch {
+            errorMessage = "截图保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 电池存档
 
     /// 电池存档落地到 App Support/Mango/gba/saves/<rom>.sav（持久进度）
     private func batteryURL(for url: URL) -> URL {
@@ -140,6 +196,7 @@ final class GBAViewModel: ObservableObject {
 /// GBA 模块主视图：未选 ROM 显示选择器，已选则进入运行面板。
 struct GBAView: View {
     @StateObject private var model = GBAViewModel()
+    @State private var showSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -177,6 +234,9 @@ struct GBAView: View {
             if let err = model.errorMessage {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
+            if !model.recents.isEmpty {
+                recentsList
+            }
             if !model.romList.isEmpty {
                 Divider().padding(.vertical, 8)
                 ScrollView {
@@ -198,6 +258,41 @@ struct GBAView: View {
         .padding(24)
     }
 
+    private var recentsList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("最近游玩").font(.caption).foregroundStyle(.secondary)
+            ScrollView {
+                ForEach(model.recents, id: \.self) { url in
+                    HStack {
+                        Button {
+                            model.load(url)
+                        } label: {
+                            Text(url.lastPathComponent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            model.toggleFavorite(url)
+                        } label: {
+                            Image(systemName: model.isFavorite(url) ? "star.fill" : "star")
+                        }
+                        .buttonStyle(.borderless)
+                        Button {
+                            model.removeRecent(url)
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(6)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .frame(maxHeight: 160)
+        }
+        .frame(maxWidth: 420)
+    }
+
     // MARK: - 运行面板
 
     private var emulatorPane: some View {
@@ -216,6 +311,13 @@ struct GBAView: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 controlBar
+                if let shot = model.lastScreenshot {
+                    Text("截图已存：\(shot.lastPathComponent)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Divider()
+                slotBar
                 Divider()
                 dpad
                 abButtons
@@ -226,7 +328,7 @@ struct GBAView: View {
                     .font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
             }
             .padding(16)
-            .frame(width: 240)
+            .frame(width: 260)
         }
     }
 
@@ -235,11 +337,46 @@ struct GBAView: View {
             Button(model.running ? "暂停" : "继续") { model.togglePlay() }
             Button("重置") { model.reset() }
             Spacer()
-            Button("存档") { model.saveState() }
-            Button("读档") { model.loadSavedState() }
-            Button("保存进度") { model.saveBattery() }
+            Button("截图") { model.captureScreenshot() }
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.borderless)
         }
         .controlSize(.small)
+        .sheet(isPresented: $showSettings) {
+            GBASettingsView(settings: $model.settings)
+        }
+    }
+
+    private var slotBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("存档槽").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                ForEach(0 ..< GBASaveSlotStore.count, id: \.self) { slot in
+                    slotColumn(slot)
+                }
+            }
+        }
+    }
+
+    private func slotColumn(_ slot: Int) -> some View {
+        VStack(spacing: 2) {
+            Text("\(slot + 1)").font(.caption2)
+            Button("存") { model.saveState(slot: slot) }
+                .controlSize(.mini)
+            Button("读") { model.loadSavedState(slot: slot) }
+                .controlSize(.mini)
+                .disabled(!model.isSlotFilled(slot))
+        }
+        .opacity(model.isSlotFilled(slot) ? 1 : 0.55)
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(model.settings.defaultSaveSlot == slot ? Color.accentColor.opacity(0.18) : Color.clear)
+        )
     }
 
     private var dpad: some View {
