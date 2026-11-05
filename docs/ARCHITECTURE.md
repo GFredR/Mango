@@ -508,14 +508,19 @@ flowchart TD
 - `.github/workflows/ci.yml`：`macos-latest` 上 `swift build` + `swift test`，
   push/PR 触发。仓库接远端后自动生效，本地无需手动跑全量。
 
-### 13.3 Guest 冒烟自检（本机 VM 运行时，`Scripts/guest-smoke.sh`）
+### 13.3 Guest 冒烟自检（两用：附着体检 / `--smoke` 完全自动化）
 
-- 一键体检 guest 实况，8 项检查全部对应真实踩坑：
-  引导状态、**「指针位置」浮层是否已关**（踩坑 2026-11-04）、**Download 目录内容**
-  与**浏览器私有下载目录**（「下载了却找不到」两处现场）、/sdcard 剩余空间、
+- **检查逻辑**：`GuestSmoke`（MangoCore）——8 项检查全部对应真实踩坑：
+  引导状态、**「指针位置」浮层是否已关**（先主动关再校验，幂等）、**Download 目录内容**
+  与**应用私有下载目录**（「下载了却找不到」两处现场）、/sdcard 剩余空间、
   分辨率/方向、前台包名（映射自动切换数据源）、第三方应用数。
-- 端口自动从 `adb devices` 探测（127.0.0.1:* 的 Mango guest），或显式传参；
-  adb 定位策略与 `AdbChannel.locateBinary` 同款。退出码 0/1/2（有失败/环境缺失），
-  可挂脚本做回归。
-- 边界（诚实列出）：UI 手感、帧率、Metal 渲染、真手游体验**不在自动化射程内**，
-  仍需人工实机验证（§九）。
+  `runChecks(runner:)` 注入即纯函数，`GuestSmokeTests` 12 用例覆盖。
+- **用法一（附着）**：`Scripts/guest-smoke.sh`——app 正跑着 VM 时体检，不动它。
+- **用法二（完全自动化）**：`.build/debug/Mango --smoke`（或 Xcode 跑加 `--smoke` 参数）——
+  `SmokeRunner` 无头运行：已有 VM → 附着体检；没有 → **无头冷启动**（复用 `VMProcessManager`
+  全套编排：模板解包/工作盘/端口分配/孤儿清理）→ 等引导（最长 5 分钟）→ 体检 →
+  **自动关机** → 退出码 0/1/2（全过/有失败/环境缺失）。全程无 GUI。
+- **边界（诚实列出）**：① UI 手感、帧率、Metal 渲染、真手游体验不在自动化射程内；
+  ② CI runner 无嵌套虚拟化，VM 冒烟只能在本机跑（CI 只跑 §13.1/13.2）；
+  ③ 2026-11-05 实测：冷启动→引导→体检全链路通过（引导/指针位置浮层 PASS）；
+  SIGPIPE 截断输出产生的孤儿 QEMU 会被下次启动的 OrphanCleaner 清掉，属本机环境产物非产品缺陷。
