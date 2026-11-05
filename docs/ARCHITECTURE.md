@@ -491,3 +491,31 @@ flowchart TD
 - pitfalls 16-20（2026-10-29）：tmpfs 失忆 / 拖动归一 / 日志不可用与 ABX /
   Taskbar 授权 / 无头验证 VM
 - BlissOS16-迁移方案.md 末尾附实施结果与遗留清单
+
+## 十三、自动化测试体系（2026-11-05）
+
+三层，按「谁能跑」划分：
+
+### 13.1 单元测试（AI/CI 可跑，无需 VM）
+
+- `swift test` 全量 **153 用例**（映射 155 系、转换/ADB/模板/GBA/VNC 帧率等 16 个套件），
+  全部纯函数/JVM 级，不依赖真 VM 与 GPU。原则：**新逻辑尽量写成纯函数**（如
+  `effectiveBackend(configured:displayHelp:)`、`fps(in:window:now:)`、`GBAImage.png(from:)`），
+  副作用壳层薄到不可测为止。
+
+### 13.2 CI（GitHub Actions，push 后自动）
+
+- `.github/workflows/ci.yml`：`macos-latest` 上 `swift build` + `swift test`，
+  push/PR 触发。仓库接远端后自动生效，本地无需手动跑全量。
+
+### 13.3 Guest 冒烟自检（本机 VM 运行时，`Scripts/guest-smoke.sh`）
+
+- 一键体检 guest 实况，8 项检查全部对应真实踩坑：
+  引导状态、**「指针位置」浮层是否已关**（踩坑 2026-11-04）、**Download 目录内容**
+  与**浏览器私有下载目录**（「下载了却找不到」两处现场）、/sdcard 剩余空间、
+  分辨率/方向、前台包名（映射自动切换数据源）、第三方应用数。
+- 端口自动从 `adb devices` 探测（127.0.0.1:* 的 Mango guest），或显式传参；
+  adb 定位策略与 `AdbChannel.locateBinary` 同款。退出码 0/1/2（有失败/环境缺失），
+  可挂脚本做回归。
+- 边界（诚实列出）：UI 手感、帧率、Metal 渲染、真手游体验**不在自动化射程内**，
+  仍需人工实机验证（§九）。
