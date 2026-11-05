@@ -42,7 +42,7 @@ enum AppPaths {
 
     static func ensureDirectories() {
         for dir in [baseDirectory, imagesDirectory, downloadsDirectory, gbaRomsDirectory,
-                    gbaSavesDirectory, gbaScreenshotsDirectory] {
+                    gbaSavesDirectory, gbaScreenshotsDirectory, smokeHistoryDirectory] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
@@ -114,5 +114,10 @@ enum AppPaths {
     /// GBA 最近游玩 / 收藏记录
     static var gbaHistoryFile: URL {
         baseDirectory.appendingPathComponent("gba/history.json")
+    }
+
+    /// 冒烟体检历史（JSON 报告 + 截图，保留最近 10 份）
+    static var smokeHistoryDirectory: URL {
+        baseDirectory.appendingPathComponent("smoke-history", isDirectory: true)
     }
 }

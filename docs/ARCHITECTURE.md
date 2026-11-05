@@ -510,16 +510,22 @@ flowchart TD
 
 ### 13.3 Guest 冒烟自检（两用：附着体检 / `--smoke` 完全自动化）
 
-- **检查逻辑**：`GuestSmoke`（MangoCore）——8 项检查全部对应真实踩坑：
+- **检查逻辑**：`GuestSmoke`（MangoCore）——8 项 adb 检查全部对应真实踩坑：
   引导状态、**「指针位置」浮层是否已关**（先主动关再校验，幂等）、**Download 目录内容**
   与**应用私有下载目录**（「下载了却找不到」两处现场）、/sdcard 剩余空间、
   分辨率/方向、前台包名（映射自动切换数据源）、第三方应用数。
-  `runChecks(runner:)` 注入即纯函数，`GuestSmokeTests` 12 用例覆盖。
+  `runChecks(runner:)` 注入即纯函数，单测覆盖。
+- **第 9 项「画面渲染」**（2026-11-05）：VNC 抓帧（多轮取最不黑帧，静止画面
+  `replayAndRefresh` 强制全帧重发）+ **黑屏检测**（`nonBlackRatio` 纯函数：非黑像素
+  <0.5% 判渲染故障）+ 截图存档 PNG——唯一能自动发现「VM 起来了但黑屏」的手段。
+- **报告落盘**：`SmokeReportStore` 存 JSON 到 `smoke-history/`（保留最近 10 份），
+  供「上次过这次挂」的历史对比。
 - **用法一（附着）**：`Scripts/guest-smoke.sh`——app 正跑着 VM 时体检，不动它。
 - **用法二（完全自动化）**：`.build/debug/Mango --smoke`（或 Xcode 跑加 `--smoke` 参数）——
   `SmokeRunner` 无头运行：已有 VM → 附着体检；没有 → **无头冷启动**（复用 `VMProcessManager`
   全套编排：模板解包/工作盘/端口分配/孤儿清理）→ 等引导（最长 5 分钟）→ 体检 →
   **自动关机** → 退出码 0/1/2（全过/有失败/环境缺失）。全程无 GUI。
+  引导超时自动拖出 `touch-trace.log` 末尾 30 行辅助定位。
 - **边界（诚实列出）**：① UI 手感、帧率、Metal 渲染、真手游体验不在自动化射程内；
   ② CI runner 无嵌套虚拟化，VM 冒烟只能在本机跑（CI 只跑 §13.1/13.2）；
   ③ 2026-11-05 实测：冷启动→引导→体检全链路通过（引导/指针位置浮层 PASS）；

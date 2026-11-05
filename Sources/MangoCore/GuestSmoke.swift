@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import AppKit
 
 /// guest 冒烟体检结果项（自动化测试第三层：VM 实况，docs §13.3）。
 struct SmokeCheck: Equatable {
@@ -36,6 +38,23 @@ enum GuestSmoke {
             Thread.sleep(forTimeInterval: interval)
         }
         return false
+    }
+
+    /// 扫描 VNC 端口段（5901..5910，与 PortAllocator 起点一致）找监听中的 VNC。
+    /// 启发式：第一个被占用的端口即候选（附着模式下不知道 app 分配到哪个）。
+    static func discoverVNCPort() -> UInt16? {
+        for p in UInt16(5901)...UInt16(5910) where !PortAllocator.isPortFree(p) {
+            return p
+        }
+        return nil
+    }
+
+    /// 引导失败时把 touch-trace.log 末尾拖出来（定位 QEMU 为什么起不来）。
+    static func tailTouchTrace(url: URL = TouchTrace.url, lines: Int = 30) -> String? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard !all.isEmpty else { return nil }
+        return Array(all.suffix(lines)).joined(separator: "\n")
     }
 
     private static func bootCompleted(port: UInt16) -> Bool {
@@ -159,6 +178,135 @@ enum GuestSmoke {
         assert(checks.count == checkCount, "检查项数量应与 checkCount 锚点一致")
         return checks
     }
+
+    // MARK: - 画面渲染（VNC 抓帧 + 黑屏检测）
+
+    /// 非黑像素占比（RGB 任一通道 > 8 即算非黑）。纯函数，单测锚点。
+    /// 输入不足/空 → 返回 0（按全黑算）。
+    static func nonBlackRatio(rgba: Data, width: Int, height: Int) -> Double {
+        let n = width * height
+        guard n > 0, rgba.count >= n * 4 else { return 0 }
+        var nonBlack = 0
+        rgba.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            for i in 0 ..< n {
+                let o = i * 4
+                if base[o] > 8 || base[o + 1] > 8 || base[o + 2] > 8 { nonBlack += 1 }
+            }
+        }
+        return Double(nonBlack) / Double(n)
+    }
+
+    /// CGImage → 非黑占比（画进 RGBA 位图后统计）。
+    /// 位图画不出来时返回 1（按"有内容"算，不误报全黑）。
+    static func nonBlackRatio(of image: CGImage) -> Double {
+        let w = image.width, h = image.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let data = ctx.data else { return 1 }
+        return nonBlackRatio(rgba: Data(bytes: data, count: w * h * 4), width: w, height: h)
+    }
+
+    /// 连 VNC 抓一帧（多轮尝试取"最不黑"的一帧；静止画面靠 replayAndRefresh 强制全帧重发）。
+    /// 阻塞调用——调用方放后台。取不到帧返回 nil。
+    static func captureScreen(vncPort: UInt16, attempts: Int = 5, interval: TimeInterval = 2)
+        -> (image: CGImage, nonBlackRatio: Double)? {
+        let client = VNCClient()
+        let lock = NSLock()
+        var latest: CGImage?
+        client.onFrame = { img in
+            lock.lock(); latest = img; lock.unlock()
+        }
+        client.connect(port: vncPort, retries: 2)
+        defer { client.disconnect() }
+
+        var bestImage: CGImage?
+        var bestRatio = 0.0
+        for _ in 0 ..< attempts {
+            Thread.sleep(forTimeInterval: interval)
+            lock.lock(); let img = latest; latest = nil; lock.unlock()
+            if let img {
+                let ratio = nonBlackRatio(of: img)
+                if ratio > bestRatio {
+                    bestRatio = ratio
+                    bestImage = img
+                }
+                if ratio > 0.01 { break } // 已见非黑画面，提前收工
+            }
+            client.replayAndRefresh() // 静止画面服务器不推帧 → 强制全帧重发
+        }
+        guard let image = bestImage else { return nil }
+        return (image, bestRatio)
+    }
+
+    /// CGImage 存 PNG（截档用）。
+    static func pngData(of image: CGImage) -> Data? {
+        let rep = NSBitmapImageRep(cgImage: image)
+        return rep.representation(using: .png, properties: [:])
+    }
+}
+
+// MARK: - 体检报告落盘（历史对比）
+
+/// 一次冒烟体检的完整结果（Codable，落 smoke-history/）。
+struct SmokeReport: Codable, Equatable {
+    struct CheckEntry: Codable, Equatable {
+        let name: String
+        let level: String // "pass" / "warn" / "fail"
+        let detail: String
+    }
+    let date: Date
+    let mode: String // "cold" / "attach"
+    let port: UInt16
+    let pass: Int
+    let fail: Int
+    let warn: Int
+    let checks: [CheckEntry]
+    /// 画面渲染检查（可能缺省：附着模式找不到 VNC 端口时）
+    let screenNonBlackRatio: Double?
+    let screenshotFile: String?
+}
+
+enum SmokeReportStore {
+    static let keepCount = 10
+
+    private static func stamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f.string(from: date)
+    }
+
+    /// 落盘并裁剪到最近 keepCount 份。返回报告文件 URL（失败 nil）。
+    @discardableResult
+    static func save(_ report: SmokeReport, directory: URL = AppPaths.smokeHistoryDirectory) -> URL? {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(report) else { return nil }
+        let url = directory.appendingPathComponent("smoke-\(stamp(report.date)).json")
+        do { try data.write(to: url) } catch { return nil }
+        prune(directory: directory, keep: keepCount)
+        return url
+    }
+
+    static func loadAll(directory: URL = AppPaths.smokeHistoryDirectory) -> [SmokeReport] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension == "json" } ?? []
+        return files.compactMap { url in
+            guard let data = try? Data(contentsOf: url),
+                  let r = try? JSONDecoder().decode(SmokeReport.self, from: data) else { return nil }
+            return r
+        }.sorted { $0.date < $1.date }
+    }
+
+    static func prune(directory: URL, keep: Int) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent } ?? []
+        for old in files.dropFirst(keep) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
 }
 
 /// 无头自检入口：app 以 `--smoke` 启动时走这里（完全自动化）。
@@ -199,7 +347,14 @@ enum SmokeRunner {
             print("[等待] guest 引导中（最长约 5 分钟）…")
             let booted = await Task.detached(priority: .userInitiated) { GuestSmoke.waitBoot(port: p) }.value
             guard booted else {
-                print("[FAIL] 5 分钟内未完成引导（QEMU 可能起不来；看 touch-trace.log 定位）")
+                print("[FAIL] 5 分钟内未完成引导（QEMU 可能起不来）")
+                if let tail = GuestSmoke.tailTouchTrace() {
+                    print("──── touch-trace.log 末尾 ────")
+                    print(tail)
+                    print("──────────────────────────────")
+                } else {
+                    print("（无 touch-trace.log 可读——QEMU 可能没起来就退了）")
+                }
                 vm.stop()
                 return 1
             }
@@ -207,7 +362,36 @@ enum SmokeRunner {
         }
 
         print("[检查] guest=127.0.0.1:\(port)\n")
-        let checks = await Task.detached(priority: .userInitiated) { GuestSmoke.runChecks(port: port) }.value
+        var checks = await Task.detached(priority: .userInitiated) { GuestSmoke.runChecks(port: port) }.value
+
+        // ⑨ 画面渲染：VNC 抓帧 + 黑屏检测（唯一能自动发现"VM 起来了但黑屏"的手段）
+        var screenRatio: Double?
+        var screenshotFile: String?
+        let vncPort: UInt16? = startedBySmoke ? vm.vncHostPort : GuestSmoke.discoverVNCPort()
+        if let vp = vncPort {
+            let shot = await Task.detached(priority: .userInitiated) { GuestSmoke.captureScreen(vncPort: vp) }.value
+            if let shot {
+                screenRatio = shot.nonBlackRatio
+                if shot.nonBlackRatio < 0.005 {
+                    checks.append(SmokeCheck(name: "画面渲染", level: .fail,
+                                             detail: String(format: "画面全黑（非黑像素占比 %.2f%%）——渲染链路疑似故障", shot.nonBlackRatio * 100)))
+                } else {
+                    let name = "smoke-\(Int(Date().timeIntervalSince1970)).png"
+                    let url = AppPaths.smokeHistoryDirectory.appendingPathComponent(name)
+                    if let png = GuestSmoke.pngData(of: shot.image), (try? png.write(to: url)) != nil {
+                        screenshotFile = name
+                    }
+                    checks.append(SmokeCheck(name: "画面渲染", level: .pass,
+                                             detail: String(format: "非黑像素 %.1f%%\(screenshotFileMap(screenshotFile))", shot.nonBlackRatio * 100)))
+                }
+            } else {
+                checks.append(SmokeCheck(name: "画面渲染", level: .warn,
+                                         detail: "取不到 VNC 帧（端口/握手问题；不影响 adb 侧结论）"))
+            }
+        } else {
+            checks.append(SmokeCheck(name: "画面渲染", level: .warn, detail: "未发现 VNC 监听端口，跳过截图"))
+        }
+
         var pass = 0, fail = 0, warn = 0
         for c in checks {
             let mark: String = switch c.level {
@@ -224,11 +408,35 @@ enum SmokeRunner {
         }
         print("\n结果: \(pass) 通过 / \(fail) 失败 / \(warn) 警告")
 
+        // 报告落盘（保留最近 10 份，供历史对比）
+        let report = SmokeReport(
+            date: Date(), mode: startedBySmoke ? "cold" : "attach", port: port,
+            pass: pass, fail: fail, warn: warn,
+            checks: checks.map { .init(name: $0.name, level: levelName($0.level), detail: $0.detail) },
+            screenNonBlackRatio: screenRatio,
+            screenshotFile: screenshotFile)
+        if let saved = SmokeReportStore.save(report) {
+            print("[报告] 已存 \(saved.lastPathComponent)")
+        }
+
         if startedBySmoke {
             print("[收尾] 关闭 smoke 拉起的 VM…")
             vm.stop()
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
         return fail > 0 ? 1 : 0
+    }
+
+    private static func levelName(_ level: SmokeCheck.Level) -> String {
+        switch level {
+        case .pass: return "pass"
+        case .warn: return "warn"
+        case .fail: return "fail"
+        }
+    }
+
+    private static func screenshotFileMap(_ name: String?) -> String {
+        guard let name else { return "" }
+        return "，截图 \(name)"
     }
 }
