@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mango 一键验证：构建 + 单测，完整日志落盘 /tmp/mango-test.log
 set -u
-cd $HOME/cy/Mango || exit 2
+cd "$(dirname "$0")/.." || exit 2
 
 echo "== swift build =="
 swift build --disable-sandbox
