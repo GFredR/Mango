@@ -85,6 +85,14 @@ open Mango.xcodeproj          # Xcode 打开，选 Mango target，⌘R
 
 ---
 
+## 🤝 参与贡献
+
+- 提 issue / 提 PR 前请先读 [CONTRIBUTING.md](CONTRIBUTING.md)（三条自查 + 提报告要带什么）
+- 安全漏洞走 [SECURITY.md](SECURITY.md) 里的私密渠道，不要公开贴细节
+- 社区互动请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
+---
+
 ## 📄 License
 
 [MIT](LICENSE) © 2026 GFredR

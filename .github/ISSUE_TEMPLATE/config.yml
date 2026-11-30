@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用教程 / Getting started
+    url: https://github.com/GFredR/Mango/blob/main/docs/新手入门.md
+    about: 安装、首次启动、键位映射、GBA、常见问题——先看这里，多数问题有答案。
+  - name: 提问题前请读 / Before filing
+    url: https://github.com/GFredR/Mango/blob/main/CONTRIBUTING.md
+    about: 三条自查（QEMU / 启动路径 / 图形后端）能挡掉大部分报告。
+  - name: 安全漏洞 / Security vulnerability
+    url: https://github.com/GFredR/Mango/security/advisories/new
+    about: 可被利用的问题请私下报告，不要公开贴细节。见 SECURITY.md。
